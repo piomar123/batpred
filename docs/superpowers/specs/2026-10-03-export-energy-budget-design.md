@@ -1,0 +1,191 @@
+# Export Energy Budget — Design
+
+Date: 2026-10-03. Status: agreed with the requesting user; local patch first, upstream PR later.
+Builds on the (not yet upstream) net-settlement patch, `metric_net_settlement_window_minutes`.
+
+## Purpose
+
+Some prosumer regimes only let a household sell energy its own PV produced. In Poland, Energy
+Law art. 3 pt 13a excludes "electricity purchased for the purpose of storing it" from end use,
+and the Ministry of Energy (July 2026) calls buying cheap, storing and reselling price arbitrage,
+a licensed trading activity. A prosumer may sell PV surplus, including PV stored in a battery and
+sold later at a better price. Similar ideas exist elsewhere as payment-eligibility rules rather
+than prohibitions: Germany's draft MiSpeL determination (origin accounting from quarter-hour
+metering, or a flat 500 kWh/kWp/year allowance for PV up to 30 kWp) and the UK SEG's
+"green/brown export" guidance.
+
+Predbat today will happily charge from the grid at a cheap rate and force-export the battery at
+a higher one. This design adds an **opt-in energy budget on battery-to-grid export**, enforced
+inside the prediction engine so the optimiser only plans exports that fit it.
+
+This is a planning constraint, not legal advice. The docs must say so.
+
+## Modes
+
+`export_budget_mode: off | pv_origin | pv_equivalent` (`apps.yaml`, default `off`).
+
+Both modes only limit **battery-to-grid export**. Direct PV surplus export, grid charging for own
+use and everything else are untouched. PV is the PV the engine (forecast) or `pv_today` (history)
+reports; export is the energy reaching the meter per step, gross, not hourly-netted (car bypass
+export excluded, consistent with net settlement).
+
+### `off`
+
+Upstream behaviour. The new code paths are not executed; results are bit-for-bit identical.
+
+### `pv_origin` — the battery may only sell stored PV (recommended)
+
+Stored energy is tracked as two parts that always sum to SoC: a **PV part** and a **grid part**.
+
+- **Charge:** counts as PV up to the PV produced in that step, the remainder is grid. (In ECO mode
+  the battery only charges from PV surplus, so this only matters in grid-charge windows with sun.
+  It deliberately allocates PV to the battery first and grid to the house.)
+- **Discharge:** energy covering on-site load (house, car, iBoost) is taken from the grid part
+  first, then the PV part. Energy exported is taken from the PV part only.
+- **Cap:** during a forced export, battery export AC ≤ PV part (after the house draw) converted
+  through the discharge and inverter losses.
+
+### `pv_equivalent` — export may equal PV produced, up to the battery size
+
+A single bucket `B` (kWh), no origin tracking:
+
+- Every step: `B = min(B + PV_step − export_step, cap)`, floor 0. `cap` is
+  `export_budget_cap_kwh`, default `soc_max`.
+- **Cap:** during a forced export, total export this step ≤ `B + PV_step`.
+- There is no reset; the cap keeps the bucket from accumulating over several sunny days.
+- This can export grid-charged energy while the bucket has credit. It is the energy-equivalence
+  reading; the docs present it as the less strict option.
+
+### Dropped: `surplus_only`
+
+"Only sell what the house will never need before PV refills the battery" needs a look-ahead over
+the whole plan, is stricter than any source requires, and halves the value (see Evaluation).
+
+## Engine behaviour (both engines, every step)
+
+Implemented in `prediction.py` and mirrored in `prediction_kernel.cpp`, the same way as net
+settlement. The state (`B`, or the PV/grid parts) is carried through the step loop.
+
+- **Where the cap applies:** only in the forced-export branch
+  (`export_window_active and export_mode_now == EXPORT_MODE_TARGET`), after the existing
+  `export_limit` and `inverter_limit` adjustments. It can only *reduce* `battery_draw`, so it
+  cannot break those limits. When the budget is exhausted mid-window the battery keeps covering
+  the house; only export beyond the budget stops.
+- **Everywhere else** the battery never exports, so other branches only update the state.
+- **Not affected:** carbon, all kWh totals, net settlement, `metric_keep`.
+- **Control follows without `execute.py` changes:** `clip_export_slots` already raises the
+  commanded target SoC to the lowest SoC the simulation reaches, and `prune_dead_plan_slots`
+  drops windows that achieve nothing. Every 5-minute replan starts from the measured state, so if
+  PV under-delivers the export stops by itself.
+- **Manual forced exports are capped too.** A compliance guard should not have a quiet bypass.
+  The log notes when a manual export window was capped; switching the mode to `off` is the
+  explicit override.
+
+## Measured starting point (seed)
+
+Recomputed every cycle from history Predbat already loads (`pv_today`, `export_today`,
+`import_today`, raw `load_today`); nothing is persisted, so restarts, upgrades and mode changes
+need no migration.
+
+- A pure function replays the last **7 days** (or what exists) of 5-minute steps through the same
+  rules and returns the seed for "now", passed to the prediction like `net_settlement_seed`.
+- **`pv_equivalent`:** `B` from PV and export history, starting at 0.
+- **`pv_origin`:** per step, battery flow = PV + import − export − load (losses not modelled).
+  Charge and discharge are labelled as in the engine. The replay starts with the battery assumed
+  all grid. Only the resulting **PV share** is kept and applied to the current `soc_kw`
+  (`pv_part = share × soc_kw`), so modelling error cannot drift the parts away from real SoC.
+- **No usable history:** `pv_origin` assumes all grid (no battery export until PV charges it),
+  `pv_equivalent` starts at 0. Both log a `Warn:`.
+- **Other `run_prediction` callers:** keep the seed where the simulation starts from the current
+  battery state (plan, `compare.py`, `marginal.py`); fall back to the no-history default where it
+  starts from a synthetic or historical state (`annual.py`, the yesterday simulation in
+  `output.py`).
+
+## Visibility
+
+- Sensor `predbat.export_budget`: state = kWh the battery may export now (PV part or `B`).
+  Attributes: `mode`, `cap`, `pv_part_kwh` / `grid_part_kwh` (`pv_origin`),
+  `planned_battery_export_kwh`, and `noncompliant_export_kwh` — battery export in the replay
+  window that exceeded the budget (forecast misses, inverter behaviour, exports made outside
+  Predbat).
+- One log line per cycle, like net settlement's.
+
+## Config
+
+| Key | Values | Default | Notes |
+|---|---|---|---|
+| `export_budget_mode` | `off`, `pv_origin`, `pv_equivalent` | `off` | Invalid → `Warn:` and off |
+| `export_budget_cap_kwh` | kWh > 0 | `soc_max` | `pv_equivalent` only |
+
+Both keys go into `APPS_SCHEMA`. The replay length is fixed at 7 days.
+
+## Interactions
+
+- `set_export_freeze_only`: no forced exports, so no effect.
+- `inverter_can_charge_during_export`: PV charging inside an export window adds to the PV part.
+- pv10/pv90 scenarios: each runs with its own PV, so the pessimistic scenario sees a smaller
+  budget and the chosen plan is more robust.
+- Net settlement: independent.
+- Python fast mode (step > 5 minutes, kernel unavailable): each step treated as a whole, the same
+  limitation net settlement documents.
+
+## Testing
+
+In `tests/test_kernel_parity.py`, wired into `run_edge_case_tests` so `verify_kernel_binary.py`
+runs them, plus a unit test file for the seed replay.
+
+- **Hand-computed expectations** on a pinned, lossless battery, written independently of the
+  implementation, for both modes:
+  - sunny day then an evening export that hits the cap;
+  - night grid charge then an evening export (`pv_origin` refuses, `pv_equivalent` allows within
+    `B`);
+  - budget exhausted mid-window, battery still covering the house;
+  - a manual export window capped.
+- **Seed replay:** synthetic histories (sunny day, grid-charge night, export made outside
+  Predbat → `noncompliant_export_kwh`, no history).
+- **Python/C++ parity:** both modes under nominal/pv10/pv90, seeded and unseeded, with net
+  settlement on and off; modes added to the random sweep from their own generator so existing
+  seeded scenarios are unchanged.
+- **Off = unchanged:** 450 seeded random scenarios through the base and the patched tree with the
+  mode off give identical result tuples (Python engine, `save="best"`, kernel).
+- **Mutation check:** disabling the cap or ignoring the seed must fail the new tests.
+- Full `./run_all`.
+- **Real-world check (local only, not committed):** debug snapshots captured on 2026-10-03, a
+  cheap-import Saturday where the live plan charged from the grid 21:00–22:00 and exported again
+  23:15–00:00. Replayed with `pv_origin`, the 20:00–21:00 export of the day's PV must stay and the
+  23:15 export of grid-charged energy must shrink to what the PV part allows.
+
+## Evaluation (why these modes)
+
+Perfect-foresight replay of one year (2025-09-20 → 2026-09-20) for a 9.6 kWp east-west household
+with a 7.1 kWh battery: real hourly PV and load, G12w import rates, export at hourly RCE × 1.23
+(negative = 0), hourly net settlement, 7 gr/kWh cycle cost. Net electricity cost per year:
+
+| Rule | Cost | Saving vs no battery export | Grid-origin energy exported |
+|---|---|---|---|
+| No battery export | 3,092 zł | – | 0 |
+| `surplus_only` (approx.) | ~2,868 zł | 224 zł | ~0 |
+| `pv_origin` | 2,621 zł | 471 zł | 0 |
+| `pv_equivalent` | 2,577 zł | 515 zł | 159 kWh |
+| Unrestricted | 2,547 zł | 545 zł | 274 kWh |
+| *Actual, manual export slots* | *3,429 zł* | | |
+
+At this battery size and cycle cost the legal choice is worth ~40 zł/year; better planning is
+worth ~800 zł/year. Without a cycle cost, unrestricted arbitrage beats `pv_origin` by ~100 zł but
+exports 825 kWh of grid energy, more than its wear at 7 gr/kWh.
+
+## Kernel and deployment
+
+- `PkContext` gains the mode, cap and seed fields at the end; kernel ABI and parity revision
+  bump (local numbering: ABI 1009 → 1010, parity 1017 → 1018).
+- Local: new `predbat/patches/` entry in `home-assistant-raspberry4` with the same
+  build/verify/rollback steps as net settlement; aarch64 kernel rebuilt on the Pi; enabled with
+  `pv_origin`.
+- Docs: new "Export energy budget" section in `docs/energy-rates.md` next to net settlement.
+- Upstream: offered after the net-settlement PR, rebased onto `origin/main`.
+
+## Non-goals
+
+- Proportional (mixed-pool) allocation of the PV and grid parts.
+- Annual or per-kWp export caps (e.g. a contract's yearly export limit).
+- Any enforcement in `execute.py` or the inverter controller beyond what the plan produces.
