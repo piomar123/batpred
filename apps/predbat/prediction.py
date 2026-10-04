@@ -1425,9 +1425,7 @@ class Prediction(PredictionBatch):
                 budget_export = 0.0
                 if diff < 0:
                     budget_export = max(0.0, -diff - car_load_energy_bypass) if not car_energy_reported_load else -diff
-                budget_bucket, budget_pv_part, budget_grid_part = export_budget_update(
-                    budget_mode, budget_bucket, budget_pv_part, budget_grid_part, budget_soc_before, soc, max(-battery_draw, 0.0), pv_now, budget_house_frac, budget_export, budget_cap
-                )
+                budget_bucket, budget_pv_part, budget_grid_part = export_budget_update(budget_mode, budget_bucket, budget_pv_part, budget_grid_part, budget_soc_before, soc, max(-battery_draw, 0.0), pv_now, budget_house_frac, budget_export, budget_cap)
                 if save:
                     predict_export_budget[minute] = round(budget_bucket if budget_mode == EXPORT_BUDGET_PV_EQUIVALENT else budget_pv_part, 4)
 

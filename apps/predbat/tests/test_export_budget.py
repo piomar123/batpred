@@ -148,20 +148,15 @@ def test_replay_skips_counter_glitch():
 # export windows (start, end), end_record, and the expected (export_kwh, final_soc) per mode.
 BUDGET_CASES = [
     # Grid-charged night then an evening export: pv_origin may only sell the 1 kWh PV part, pv_equivalent the 3 kWh bucket
-    {"name": "origin_night_charge", "soc": 2.0, "seed": (3.0, 0.5), "pv": [], "load": 0.0, "charge": [(0, 120, 10.0)], "export": [(180, 240)], "end": 240,
-     "expect": {0: (6.0, 4.0), 1: (1.0, 9.0), 2: (3.0, 7.0)}},
+    {"name": "origin_night_charge", "soc": 2.0, "seed": (3.0, 0.5), "pv": [], "load": 0.0, "charge": [(0, 120, 10.0)], "export": [(180, 240)], "end": 240, "expect": {0: (6.0, 4.0), 1: (1.0, 9.0), 2: (3.0, 7.0)}},
     # Export with house load: house takes the grid part first, export stops when the PV part is gone, battery keeps covering the house
-    {"name": "origin_house_cover", "soc": 10.0, "seed": (1.5, 0.2), "pv": [], "load": 1.0, "charge": [], "export": [(0, 60)], "end": 60,
-     "expect": {0: (5.0, 4.0), 1: (2.0, 7.0), 2: (1.5, 7.5)}},
+    {"name": "origin_house_cover", "soc": 10.0, "seed": (1.5, 0.2), "pv": [], "load": 1.0, "charge": [], "export": [(0, 60)], "end": 60, "expect": {0: (5.0, 4.0), 1: (2.0, 7.0), 2: (1.5, 7.5)}},
     # Same with the starting SoC overridden (compare.py start_soc): the PV share applies to the new SoC
-    {"name": "origin_house_soc_override", "soc": 5.0, "seed": (1.5, 0.2), "pv": [], "load": 1.0, "charge": [], "export": [(0, 60)], "end": 60,
-     "expect": {0: (25.0 / 6.0, 0.0), 1: (1.0, 3.0), 2: (1.5, 2.5)}},
+    {"name": "origin_house_soc_override", "soc": 5.0, "seed": (1.5, 0.2), "pv": [], "load": 1.0, "charge": [], "export": [(0, 60)], "end": 60, "expect": {0: (25.0 / 6.0, 0.0), 1: (1.0, 3.0), 2: (1.5, 2.5)}},
     # PV during a forced export: PV is exported, the empty budget stops the battery adding to it
-    {"name": "equivalent_pv_during_export", "soc": 10.0, "seed": (0.0, 0.0), "pv": [(0, 60, 1.2)], "load": 0.0, "charge": [], "export": [(0, 60)], "end": 60,
-     "expect": {0: (7.2, 4.0), 1: (1.2, 10.0), 2: (1.2, 10.0)}},
+    {"name": "equivalent_pv_during_export", "soc": 10.0, "seed": (0.0, 0.0), "pv": [(0, 60, 1.2)], "load": 0.0, "charge": [], "export": [(0, 60)], "end": 60, "expect": {0: (7.2, 4.0), 1: (1.2, 10.0), 2: (1.2, 10.0)}},
     # Grid charge window with sun: charge counts as PV up to the step's PV (0.2 of every 0.5), then export
-    {"name": "origin_sunny_charge", "soc": 0.0, "seed": (0.0, 0.0), "pv": [(0, 60, 2.4)], "load": 0.0, "charge": [(0, 60, 10.0)], "export": [(60, 120)], "end": 120,
-     "expect": {0: (6.0, 0.0), 1: (2.4, 3.6), 2: (2.4, 3.6)}},
+    {"name": "origin_sunny_charge", "soc": 0.0, "seed": (0.0, 0.0), "pv": [(0, 60, 2.4)], "load": 0.0, "charge": [(0, 60, 10.0)], "export": [(60, 120)], "end": 120, "expect": {0: (6.0, 0.0), 1: (2.4, 3.6), 2: (2.4, 3.6)}},
 ]
 
 
@@ -398,7 +393,24 @@ def run_export_budget_tests(my_predbat):
         failed |= test_budget_fast_mode_step(my_predbat)
         failed |= test_budget_save_outputs(my_predbat)
         # Config parsing and the seed hook mutate the args and the loaded history
-        saved = {attr: copy.deepcopy(getattr(my_predbat, attr, None)) for attr in ("pv_today", "export_today", "import_today", "load_minutes", "soc_max", "args", "export_budget_noncompliant_kwh", "export_budget_replay_steps", "export_budget_planned_battery_export", "export_budget_capped_minutes", "soc_kw", "export_window_best", "manual_export_times")}
+        saved = {
+            attr: copy.deepcopy(getattr(my_predbat, attr, None))
+            for attr in (
+                "pv_today",
+                "export_today",
+                "import_today",
+                "load_minutes",
+                "soc_max",
+                "args",
+                "export_budget_noncompliant_kwh",
+                "export_budget_replay_steps",
+                "export_budget_planned_battery_export",
+                "export_budget_capped_minutes",
+                "soc_kw",
+                "export_window_best",
+                "manual_export_times",
+            )
+        }
         try:
             failed |= test_config_parse(my_predbat)
             failed |= test_seed_hook(my_predbat)

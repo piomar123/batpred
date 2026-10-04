@@ -1129,7 +1129,20 @@ def run_export_budget_parity_tests(my_predbat):
             pv90 = {m: v * 1.5 for m, v in pv.items()}
             for scenario in (PV_SCENARIO_NOMINAL, PV_SCENARIO_PV10, PV_SCENARIO_PV90):
                 failed |= dual_run(
-                    "budget_{}_{}_m{}_n{}_s{}".format(case["name"], variant, mode, net_window, scenario), my_predbat, pv, pv10, load, load, args["charge_limit"], args["charge_window"], args["export_window"], [0.0 for _ in args["export_window"]], scenario, args["end_record"], pv90_step=pv90, load90_step=load
+                    "budget_{}_{}_m{}_n{}_s{}".format(case["name"], variant, mode, net_window, scenario),
+                    my_predbat,
+                    pv,
+                    pv10,
+                    load,
+                    load,
+                    args["charge_limit"],
+                    args["charge_window"],
+                    args["export_window"],
+                    [0.0 for _ in args["export_window"]],
+                    scenario,
+                    args["end_record"],
+                    pv90_step=pv90,
+                    load90_step=load,
                 )
         # Seed present but mode off must be ignored by both engines
         args = setup_budget_case(my_predbat, BUDGET_CASES[1])
@@ -1335,7 +1348,20 @@ def run_random_sweep_tests(my_predbat, count=150):
         budget_load10 = {minute: value * load_scale for minute, value in load10_step.items()}
         budget_load90 = {minute: value * load_scale for minute, value in load90_step.items()}
         failed |= dual_run(
-            "random_{}_budget{}_s{}".format(seed, my_predbat.export_budget_mode, budget_scenario), my_predbat, pv_step, pv10_step, budget_load, budget_load10, charge_limit, charge_window, export_window, export_limits, budget_scenario, end_record, pv90_step=pv90_step, load90_step=budget_load90
+            "random_{}_budget{}_s{}".format(seed, my_predbat.export_budget_mode, budget_scenario),
+            my_predbat,
+            pv_step,
+            pv10_step,
+            budget_load,
+            budget_load10,
+            charge_limit,
+            charge_window,
+            export_window,
+            export_limits,
+            budget_scenario,
+            end_record,
+            pv90_step=pv90_step,
+            load90_step=budget_load90,
         )
         my_predbat.export_budget_mode = 0
         my_predbat.export_budget_cap_kwh = 0.0
