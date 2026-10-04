@@ -334,6 +334,51 @@ def test_seed_hook(my_predbat):
     return failed
 
 
+def test_publish_sensor(my_predbat):
+    """The sensor carries the agreed state and attributes and the manual export note is logged"""
+    failed = False
+    my_predbat.export_budget_mode = 1
+    my_predbat.export_budget_cap_kwh = 0.0
+    my_predbat.soc_max = 10.0
+    my_predbat.soc_kw = 8.0
+    my_predbat.export_budget_seed = (0.0, 0.25)
+    my_predbat.export_budget_noncompliant_kwh = 0.4
+    my_predbat.export_budget_replay_steps = 2016
+    my_predbat.export_budget_planned_battery_export = 1.5
+    start = my_predbat.minutes_now + 60
+    other = start + 120
+    my_predbat.export_window_best = [{"start": start, "end": start + 30, "average": 50}, {"start": other, "end": other + 30, "average": 50}]
+    # Only the first window is manual; both are capped, so exactly one manual note is expected
+    my_predbat.manual_export_times = [start]
+    my_predbat.export_budget_capped_minutes = [start + 10, other + 5]
+    logged = []
+    saved_log = my_predbat.log
+    my_predbat.log = lambda message, *args, **kwargs: logged.append(message)
+    try:
+        my_predbat.publish_export_budget()
+    finally:
+        my_predbat.log = saved_log
+    entity = my_predbat.prefix + ".export_budget"
+    item = my_predbat.dashboard_values.get(entity, {})
+    state = item.get("state")
+    attributes = item.get("attributes", {})
+    if state is None or abs(float(state) - 2.0) > 1e-6:
+        print("ERROR: export_budget sensor state {} expected 2.0".format(state))
+        failed = True
+    for key, value in (("mode", "pv_origin"), ("pv_part_kwh", 2.0), ("grid_part_kwh", 6.0), ("cap", 10.0), ("planned_battery_export_kwh", 1.5), ("noncompliant_export_kwh", 0.4)):
+        if attributes.get(key) != value:
+            print("ERROR: export_budget attribute {} = {} expected {}".format(key, attributes.get(key), value))
+            failed = True
+    manual_notes = [message for message in logged if "capped manual export" in message]
+    if len(manual_notes) != 1 or my_predbat.time_abs_str(start) not in manual_notes[0]:
+        print("ERROR: export_budget manual export notes {} expected one for {}".format(manual_notes, my_predbat.time_abs_str(start)))
+        failed = True
+    if not any(message.startswith("Export energy budget (pv_origin)") for message in logged):
+        print("ERROR: export_budget summary log line missing: {}".format(logged))
+        failed = True
+    return failed
+
+
 def run_export_budget_tests(my_predbat):
     """Run all export budget tests, returns True on failure"""
     print("**** Running export budget tests ****")
@@ -353,10 +398,11 @@ def run_export_budget_tests(my_predbat):
         failed |= test_budget_fast_mode_step(my_predbat)
         failed |= test_budget_save_outputs(my_predbat)
         # Config parsing and the seed hook mutate the args and the loaded history
-        saved = {attr: copy.deepcopy(getattr(my_predbat, attr, None)) for attr in ("pv_today", "export_today", "import_today", "load_minutes", "soc_max", "args", "export_budget_noncompliant_kwh", "export_budget_replay_steps")}
+        saved = {attr: copy.deepcopy(getattr(my_predbat, attr, None)) for attr in ("pv_today", "export_today", "import_today", "load_minutes", "soc_max", "args", "export_budget_noncompliant_kwh", "export_budget_replay_steps", "export_budget_planned_battery_export", "export_budget_capped_minutes", "soc_kw", "export_window_best", "manual_export_times")}
         try:
             failed |= test_config_parse(my_predbat)
             failed |= test_seed_hook(my_predbat)
+            failed |= test_publish_sensor(my_predbat)
         finally:
             for attr, value in saved.items():
                 setattr(my_predbat, attr, value)

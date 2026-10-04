@@ -22,6 +22,7 @@ from html import escape as escape_html
 from datetime import timedelta
 from predbat import THIS_VERSION_DISPLAY
 from const import TIME_FORMAT, PREDICT_STEP, EXPORT_LIMIT_IDLE, MINUTE_WATT, FULL_EXPORT_POWER, EXPORT_MODE_TARGET, EXPORT_MODE_FREEZE, EXPORT_MODE_IDLE, CHARGE_STATE_PRECEDENCE, EXPORT_STATE_PRECEDENCE
+from export_budget import EXPORT_BUDGET_PV_EQUIVALENT, EXPORT_BUDGET_MODE_NAMES
 from utils import dp0, dp1, dp2, dp3, net_settlement_value, calc_percent_limit, minute_data, minute_data_state, find_charge_rate, export_mode_of, export_target_of, export_power_of, export_limit_sort_key, pack_export_limit, export_limit_from_stored
 from prediction import Prediction
 
@@ -2390,6 +2391,42 @@ class Output:
                 )
             )
         return day_cost, carbon_g
+
+    def publish_export_budget(self):
+        """Publish <prefix>.export_budget: battery energy the export energy budget lets Predbat export now"""
+        if not self.export_budget_mode:
+            return
+        mode_name = [name for name, value in EXPORT_BUDGET_MODE_NAMES.items() if value == self.export_budget_mode][0]
+        cap = self.export_budget_cap_kwh if self.export_budget_cap_kwh > 0 else self.soc_max
+        seed = self.export_budget_seed
+        attributes = {
+            "friendly_name": "Export energy budget",
+            "state_class": "measurement",
+            "unit_of_measurement": "kWh",
+            "icon": "mdi:transmission-tower-export",
+            "mode": mode_name,
+            "cap": dp2(cap),
+            "planned_battery_export_kwh": dp2(self.export_budget_planned_battery_export),
+            "noncompliant_export_kwh": dp2(self.export_budget_noncompliant_kwh),
+            "history_steps": self.export_budget_replay_steps,
+        }
+        if self.export_budget_mode == EXPORT_BUDGET_PV_EQUIVALENT:
+            state = seed[0] if seed else 0.0
+        else:
+            pv_part = self.soc_kw * (seed[1] if seed else 0.0)
+            state = pv_part
+            attributes["pv_part_kwh"] = dp2(pv_part)
+            attributes["grid_part_kwh"] = dp2(self.soc_kw - pv_part)
+        self.dashboard_item(self.prefix + ".export_budget", state=dp2(state), attributes=attributes)
+        self.log(
+            "Export energy budget ({}): {} kWh exportable now, planned battery export {} kWh, non-compliant export in the last {} days {} kWh".format(
+                mode_name, dp2(state), dp2(self.export_budget_planned_battery_export), dp1(self.export_budget_replay_steps * 5 / (24 * 60)), dp2(self.export_budget_noncompliant_kwh)
+            )
+        )
+        capped = set(self.export_budget_capped_minutes)
+        for window in self.export_window_best:
+            if window["start"] in self.manual_export_times and any(window["start"] <= minute < window["end"] for minute in capped):
+                self.log("Export energy budget capped manual export {} - {}: the budget does not allow the full export".format(self.time_abs_str(window["start"]), self.time_abs_str(window["end"])))
 
     def publish_export_limit(self, export_window, export_limits, best):
         """
