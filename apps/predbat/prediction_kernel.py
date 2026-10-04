@@ -32,9 +32,9 @@ from const import PREDICT_STEP, PREDBAT_MAX_CARS, EXPORT_MODE_TARGET, FULL_EXPOR
 from utils import get_curve_value, find_battery_temperature_cap, in_car_slot, in_iboost_slot, export_limit_from_stored
 
 # Expected ABI/parity revisions of the shared library (see prediction_kernel.cpp)
-# Local fork numbering (ABI 1009 / parity 1017): net settlement windows, see prediction_kernel.cpp
-KERNEL_ABI_VERSION = 1009
-KERNEL_PARITY_REVISION = 1017
+# Local fork numbering (ABI 1010 / parity 1018): net settlement windows and the export energy budget, see prediction_kernel.cpp
+KERNEL_ABI_VERSION = 1010
+KERNEL_PARITY_REVISION = 1018
 
 # Maximum number of cars supported by the kernel (PK_MAX_CARS in prediction_kernel.cpp)
 KERNEL_MAX_CARS = PREDBAT_MAX_CARS
@@ -145,6 +145,10 @@ class PkContext(ctypes.Structure):
         ("net_seed_export_kwh", ctypes.c_double),
         ("net_seed_export_credit", ctypes.c_double),
         ("net_seed_applied", ctypes.c_double),
+        ("export_budget_mode", ctypes.c_int32),
+        ("export_budget_cap", ctypes.c_double),
+        ("export_budget_seed_bucket", ctypes.c_double),
+        ("export_budget_seed_pv_share", ctypes.c_double),
     ]
 
 
@@ -845,6 +849,11 @@ def create_kernel_context(pred, static_cache=None):
             ctx.net_seed_window, ctx.net_seed_import_kwh, ctx.net_seed_import_cost, ctx.net_seed_export_kwh, ctx.net_seed_export_credit, ctx.net_seed_applied = net_seed
         else:
             ctx.net_seed_window = -1
+        ctx.export_budget_mode = int(getattr(pred, "export_budget_mode", 0) or 0)
+        budget_cap = getattr(pred, "export_budget_cap_kwh", 0.0) or 0.0
+        ctx.export_budget_cap = budget_cap if budget_cap > 0 else pred.soc_max
+        budget_seed = getattr(pred, "export_budget_seed", None) if ctx.export_budget_mode else None
+        ctx.export_budget_seed_bucket, ctx.export_budget_seed_pv_share = budget_seed if budget_seed else (0.0, 0.0)
 
         handle = lib.pk_context_create(ctypes.byref(ctx))
         if handle:
