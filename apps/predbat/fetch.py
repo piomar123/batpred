@@ -40,6 +40,7 @@ from const import (
 from predbat_metrics import metrics
 from futurerate import FutureRate
 from axle import fetch_axle_sessions, load_axle_slot, fetch_axle_active
+from export_budget import EXPORT_BUDGET_OFF, EXPORT_BUDGET_MODE_NAMES, parse_export_budget_mode, export_budget_replay
 
 import copy
 
@@ -984,6 +985,9 @@ class Fetch:
         self.octopus_slots = [[] for _ in range(self.num_cars)]
         self.cost_today_sofar = 0
         self.net_settlement_seed = None
+        self.export_budget_seed = None
+        self.export_budget_noncompliant_kwh = 0.0
+        self.export_budget_replay_steps = 0
         self.carbon_today_sofar = 0
         self.import_today = {}
         self.export_today = {}
@@ -1390,6 +1394,24 @@ class Fetch:
             self.log("Axle sessions changed from {} to {}".format(prev_axle_sessions, self.axle_sessions))
             force_replan = True
         return force_replan
+
+    def update_export_budget_seed(self):
+        """Replay the measured history to find where the export energy budget stands now.
+
+        Runs after fetch_inverter_data() because the budget cap and the pv_origin parts need soc_max.
+        """
+        self.export_budget_seed = None
+        self.export_budget_noncompliant_kwh = 0.0
+        self.export_budget_replay_steps = 0
+        if not self.export_budget_mode:
+            return
+        cap = self.export_budget_cap_kwh if self.export_budget_cap_kwh > 0 else self.soc_max
+        seed, noncompliant, steps = export_budget_replay(self.export_budget_mode, self.pv_today, self.export_today, self.import_today, self.load_minutes, self.soc_max, cap)
+        if seed is None:
+            self.log("Warn: Export energy budget has no usable pv/export/import/load history - treating nothing as exportable")
+        self.export_budget_seed = seed
+        self.export_budget_noncompliant_kwh = noncompliant
+        self.export_budget_replay_steps = steps
 
     def fetch_sensor_data_car_planning(self):
         # Work out car plan?
@@ -3335,6 +3357,24 @@ class Fetch:
         self.metric_net_settlement_window_minutes = int(net_window)
         if self.metric_net_settlement_window_minutes:
             self.log("Net settlement of import/export enabled over {} minute windows".format(self.metric_net_settlement_window_minutes))
+        budget_arg = self.get_arg("export_budget_mode", "off")
+        budget_mode = parse_export_budget_mode(budget_arg)
+        if budget_mode is None:
+            self.log("Warn: export_budget_mode {} must be one of {} - export energy budget disabled".format(budget_arg, ", ".join(EXPORT_BUDGET_MODE_NAMES)))
+            budget_mode = EXPORT_BUDGET_OFF
+        self.export_budget_mode = budget_mode
+        cap_arg = self.get_arg("export_budget_cap_kwh", 0) or 0
+        try:
+            budget_cap = float(cap_arg)
+        except (TypeError, ValueError):
+            budget_cap = -1.0
+        if budget_cap < 0:
+            self.log("Warn: export_budget_cap_kwh {} must be a positive number of kWh - using the battery size".format(cap_arg))
+            budget_cap = 0.0
+        self.export_budget_cap_kwh = budget_cap
+        if budget_mode:
+            mode_name = [name for name, value in EXPORT_BUDGET_MODE_NAMES.items() if value == budget_mode][0]
+            self.log("Export energy budget enabled in {} mode".format(mode_name))
         self.calculate_inday_adjustment = self.get_arg("calculate_inday_adjustment")
         self.calculate_regions = True
         self.calculate_import_low_export = self.get_arg("calculate_import_low_export")

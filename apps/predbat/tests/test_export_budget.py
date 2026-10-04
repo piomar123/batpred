@@ -291,6 +291,49 @@ def test_budget_save_outputs(my_predbat):
     return failed
 
 
+def test_config_parse(my_predbat):
+    """apps.yaml parsing: valid modes, invalid mode -> off with Warn, invalid cap -> default"""
+    failed = False
+    for value, expect_mode in (("pv_origin", 1), ("pv_equivalent", 2), ("off", 0), ("bogus", 0)):
+        my_predbat.args["export_budget_mode"] = value
+        my_predbat.args["export_budget_cap_kwh"] = "abc" if value == "bogus" else 5.0
+        my_predbat.fetch_config_options()
+        if my_predbat.export_budget_mode != expect_mode:
+            print("ERROR: export_budget config {} parsed as {} expected {}".format(value, my_predbat.export_budget_mode, expect_mode))
+            failed = True
+        expect_cap = 0.0 if value == "bogus" else 5.0
+        if my_predbat.export_budget_cap_kwh != expect_cap:
+            print("ERROR: export_budget cap for {} parsed as {} expected {}".format(value, my_predbat.export_budget_cap_kwh, expect_cap))
+            failed = True
+    my_predbat.args.pop("export_budget_mode", None)
+    my_predbat.args.pop("export_budget_cap_kwh", None)
+    my_predbat.fetch_config_options()
+    return failed
+
+
+def test_seed_hook(my_predbat):
+    """update_export_budget_seed replays the loaded history, and is a no-op with the mode off"""
+    failed = False
+    n = 12
+    my_predbat.pv_today = cumulative([1.0] * n)
+    my_predbat.export_today = cumulative([0.2] * n)
+    my_predbat.import_today = cumulative([0.0] * n)
+    my_predbat.load_minutes = cumulative([0.0] * n)
+    my_predbat.soc_max = 10.0
+    my_predbat.export_budget_cap_kwh = 0.0
+    my_predbat.export_budget_mode = 2
+    my_predbat.update_export_budget_seed()
+    if not my_predbat.export_budget_seed or abs(my_predbat.export_budget_seed[0] - 9.6) > 1e-9 or my_predbat.export_budget_replay_steps != n:
+        print("ERROR: export_budget seed hook gave {} steps {}".format(my_predbat.export_budget_seed, my_predbat.export_budget_replay_steps))
+        failed = True
+    my_predbat.export_budget_mode = 0
+    my_predbat.update_export_budget_seed()
+    if my_predbat.export_budget_seed is not None:
+        print("ERROR: export_budget seed hook with mode off left {}".format(my_predbat.export_budget_seed))
+        failed = True
+    return failed
+
+
 def run_export_budget_tests(my_predbat):
     """Run all export budget tests, returns True on failure"""
     print("**** Running export budget tests ****")
@@ -309,6 +352,14 @@ def run_export_budget_tests(my_predbat):
         failed |= test_budget_parts_invariant(my_predbat)
         failed |= test_budget_fast_mode_step(my_predbat)
         failed |= test_budget_save_outputs(my_predbat)
+        # Config parsing and the seed hook mutate the args and the loaded history
+        saved = {attr: copy.deepcopy(getattr(my_predbat, attr, None)) for attr in ("pv_today", "export_today", "import_today", "load_minutes", "soc_max", "args", "export_budget_noncompliant_kwh", "export_budget_replay_steps")}
+        try:
+            failed |= test_config_parse(my_predbat)
+            failed |= test_seed_hook(my_predbat)
+        finally:
+            for attr, value in saved.items():
+                setattr(my_predbat, attr, value)
     finally:
         restore_scenario_state(my_predbat, state)
     if not failed:
