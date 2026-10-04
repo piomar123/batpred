@@ -764,6 +764,7 @@ class Prediction(PredictionBatch):
         budget_grid_part = soc - budget_pv_part
         budget_stored_to_ac = battery_loss_discharge * inverter_loss
         predict_export_budget = {}
+        predict_export_budget_start = {}
         export_budget_capped_minutes = []
         planned_battery_export = 0.0
 
@@ -1361,6 +1362,9 @@ class Prediction(PredictionBatch):
             # Export energy budget - in a forced export step the battery may only export what the budget allows;
             # whatever serves on-site load is never capped
             budget_house_frac = 1.0
+            if budget_mode and save:
+                # Stored energy the battery may export from the start of this step (clip_export_slots' target floor)
+                predict_export_budget_start[minute] = budget_pv_part if budget_mode != EXPORT_BUDGET_PV_EQUIVALENT else (budget_bucket / budget_stored_to_ac if budget_stored_to_ac > 0 else 0.0)
             if budget_mode and battery_draw > 0:
                 battery_ac = battery_draw * inverter_loss
                 house_from_battery_ac = min(battery_ac, max(load_yesterday - pv_ac, 0.0))
@@ -1607,6 +1611,7 @@ class Prediction(PredictionBatch):
             self.predict_battery_cycle = predict_battery_cycle
             self.predict_soc = predict_soc
             self.predict_export_budget = predict_export_budget
+            self.predict_export_budget_start = predict_export_budget_start
             self.export_budget_capped_minutes = export_budget_capped_minutes
             self.export_budget_planned_battery_export = round(planned_battery_export, 4)
             self.pv_kwh_h0 = round(pv_kwh_h0, 4)

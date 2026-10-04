@@ -374,6 +374,47 @@ def test_publish_sensor(my_predbat):
     return failed
 
 
+def test_budget_exportable_output(my_predbat):
+    """save runs record the stored energy the budget lets the battery export at the start of each step"""
+    failed = False
+    case = BUDGET_CASES[1]
+    # Seed (1.5, 0.2) with 10 kWh stored: pv_origin may export the 2 kWh PV part, pv_equivalent the 1.5 kWh bucket
+    for mode, expect in ((1, 2.0), (2, 1.5)):
+        _, prediction = run_budget_case_python(my_predbat, case, mode, save="best")
+        value = prediction.predict_export_budget_start.get(0)
+        if value is None or abs(value - expect) > 1e-6:
+            print("ERROR: export_budget exportable at start mode {} = {} expected {}".format(mode, value, expect))
+            failed = True
+    return failed
+
+
+def test_clip_budget_floor(my_predbat):
+    """In budget mode an export target is never below start SoC minus the exportable budget, whatever the house load does"""
+    from const import EXPORT_MODE_TARGET
+    from utils import pack_export_limit, export_target_of
+
+    failed = False
+    reset_net_settlement_base(my_predbat, FIXTURE_MINUTES_NOW)
+    my_predbat.soc_max = 10.0
+    my_predbat.debug_enable = False
+    my_predbat.battery_rate_max_discharge = 1 / 60.0
+    my_predbat.battery_rate_max_scaling_discharge = 1.0
+    minutes_now = FIXTURE_MINUTES_NOW
+    # Simulated SoC falls 8 -> 5 kWh over the window (export plus the house load)
+    predict_soc = {minute: 8.0 - 3.0 * min(minute, 30) / 30.0 for minute in range(0, 65, 5)}
+    # Uncapped clip: display target at the lowest SoC (50%), command 10 minutes of discharge below it (48%)
+    for mode, exportable, expect_limit, expect_target in ((1, 0.2, 78, 78), (1, 5.0, 48, 50), (0, 0.2, 48, 50)):
+        my_predbat.export_budget_mode = mode
+        windows = [{"start": minutes_now, "end": minutes_now + 30, "average": 50.0}]
+        limits = [pack_export_limit(EXPORT_MODE_TARGET, 0, 1.0)]
+        _, limits = my_predbat.clip_export_slots(minutes_now, predict_soc, windows, limits, 1, 5, budget_exportable={0: exportable})
+        if export_target_of(limits[0]) != expect_limit or windows[0]["target"] != expect_target:
+            print("ERROR: export_budget clip floor mode {} exportable {} gave target {} window {} expected {} / {}".format(mode, exportable, export_target_of(limits[0]), windows[0]["target"], expect_limit, expect_target))
+            failed = True
+    my_predbat.export_budget_mode = 0
+    return failed
+
+
 def run_export_budget_tests(my_predbat):
     """Run all export budget tests, returns True on failure"""
     print("**** Running export budget tests ****")
@@ -392,6 +433,8 @@ def run_export_budget_tests(my_predbat):
         failed |= test_budget_parts_invariant(my_predbat)
         failed |= test_budget_fast_mode_step(my_predbat)
         failed |= test_budget_save_outputs(my_predbat)
+        failed |= test_budget_exportable_output(my_predbat)
+        failed |= test_clip_budget_floor(my_predbat)
         # Config parsing and the seed hook mutate the args and the loaded history
         saved = {
             attr: copy.deepcopy(getattr(my_predbat, attr, None))

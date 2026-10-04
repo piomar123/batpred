@@ -63,6 +63,7 @@ from utils import (
 from prediction import Prediction
 from prediction_kernel import kernel_status_summary, set_window_start
 from predbat_metrics import metrics
+import math
 import time
 
 # How many windows the post-settle plan pass revisits when calculate_second_pass is off. The near-term
@@ -2143,13 +2144,18 @@ class Plan:
                         self.export_limits_best,
                         False,
                         end_record=self.end_record,
+                        save="clip" if self.export_budget_mode else None,
                     )
 
                     # Work out record windows
                     record_export_windows = max(self.max_charge_windows(self.end_record + self.minutes_now, self.export_window_best), 1)
 
-                    # Export slot clipping
-                    self.export_window_best, self.export_limits_best = self.clip_export_slots(self.minutes_now, self.predict_soc, self.export_window_best, self.export_limits_best, record_export_windows, PREDICT_STEP)
+                    # Export slot clipping. With the export energy budget on, the run above was a saving (Python) run
+                    # so clipping can see what the budget allows at the start of each window
+                    budget_clip = {}
+                    if self.export_budget_mode:
+                        budget_clip = {"budget_exportable": self.prediction.predict_export_budget_start}
+                    self.export_window_best, self.export_limits_best = self.clip_export_slots(self.minutes_now, self.predict_soc, self.export_window_best, self.export_limits_best, record_export_windows, PREDICT_STEP, **budget_clip)
 
                     # Filter out the windows we disabled during clipping
                     self.export_limits_best, self.export_window_best = self.discard_unused_export_slots(self.export_limits_best, self.export_window_best)
@@ -3598,9 +3604,12 @@ class Plan:
                 window["target"] = 0
         return charge_window_best, charge_limit_best
 
-    def clip_export_slots(self, minutes_now, predict_soc, export_window_best, export_limits_best, record_export_windows, step):
+    def clip_export_slots(self, minutes_now, predict_soc, export_window_best, export_limits_best, record_export_windows, step, budget_exportable=None):
         """
         Clip export slots to the right length
+
+        budget_exportable ({relative minute: stored kWh the export energy budget allows from the start of that step})
+        comes from a saving prediction run when the budget is on, see the budget floor below.
         """
         for window_n in range(min(record_export_windows, len(export_window_best))):
             window = export_window_best[window_n]
@@ -3655,6 +3664,18 @@ class Plan:
                         export_limits_best[window_n] = pack_export_limit(EXPORT_MODE_TARGET, calc_percent_limit(limit_soc, self.soc_max), export_power_of(limit))
                         if limit != export_limits_best[window_n] and self.debug_enable:
                             self.log("Clip up export window {} from {} - {} from limit {} to new limit {} target set to {}".format(window_n, window_start, window_end, limit, export_limits_best[window_n], window["target"]))
+
+                    # Export energy budget: the inverter force exports at full power down to the target, and the battery
+                    # also covers the house meanwhile, so a target below the start SoC minus the exportable budget could
+                    # sell more than the budget allows. Never command below that floor; rounded up so it never allows more.
+                    if self.export_budget_mode and budget_exportable is not None and export_mode_of(limit) == EXPORT_MODE_TARGET and predict_minute_start in budget_exportable:
+                        floor_soc = predict_soc[predict_minute_start] - budget_exportable[predict_minute_start]
+                        floor_percent = min(max(int(math.ceil(floor_soc * 100.0 / self.soc_max - 1e-6)), 0), 100) if self.soc_max > 0 else 0
+                        current = export_limits_best[window_n]
+                        if floor_percent > (export_target_of(current) or 0):
+                            export_limits_best[window_n] = pack_export_limit(EXPORT_MODE_TARGET, floor_percent, export_power_of(current))
+                            window["target"] = max(window["target"], float(floor_percent))
+                            self.log("Export energy budget: export window {} - {} target raised to {}% so the inverter only exports what the budget allows".format(self.time_abs_str(window["start"]), self.time_abs_str(window["end"]), floor_percent))
             else:
                 self.log("Warn: Clip export window {} as it's already passed".format(window_n))
                 export_limits_best[window_n] = pack_export_limit(EXPORT_MODE_IDLE)

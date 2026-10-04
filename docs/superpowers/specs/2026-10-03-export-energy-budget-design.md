@@ -73,10 +73,15 @@ settlement. The state (`B`, or the PV/grid parts) is carried through the step lo
   the house; only export beyond the budget stops.
 - **Everywhere else** the battery never exports, so other branches only update the state.
 - **Not affected:** carbon, all kWh totals, net settlement, `metric_keep`.
-- **Control follows without `execute.py` changes:** `clip_export_slots` already raises the
-  commanded target SoC to the lowest SoC the simulation reaches, and `prune_dead_plan_slots`
-  drops windows that achieve nothing. Every 5-minute replan starts from the measured state, so if
-  PV under-delivers the export stops by itself.
+- **Control follows without `execute.py` changes, with one clip floor:** the inverter force
+  exports at full power down to the commanded target while the battery also covers the house, so
+  the usual clip target (lowest simulated SoC minus a 10 minute margin) could sell more than the
+  budget. With the mode on, the pre-clip prediction is a saving (Python) run that records the
+  exportable stored energy at the start of each step, and `clip_export_slots` never commands a
+  target window below "SoC at window start − exportable budget", rounded up to a whole percent.
+  `prune_dead_plan_slots` drops windows that achieve nothing. Every 5-minute replan starts from
+  the measured state, so if PV under-delivers the export stops by itself. (Added after the
+  2026-10-03 snapshot replay showed a capped window still commanded down to 18%.)
 - **Manual forced exports are capped too.** A compliance guard should not have a quiet bypass.
   The log notes when a manual export window was capped; switching the mode to `off` is the
   explicit override.
