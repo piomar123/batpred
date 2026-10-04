@@ -693,6 +693,14 @@ class PredBat(hass.Hass, Octopus, Energidataservice, Stromligning, Fetch, Plan, 
         self.prediction_kernel_enable = False
         self.metric_net_settlement_window_minutes = 0
         self.net_settlement_seed = None
+        self.export_budget_mode = 0
+        self.export_budget_cap_kwh = 0.0
+        self.export_budget_seed = None
+        self.export_budget_noncompliant_kwh = 0.0
+        self.export_budget_replay_steps = 0
+        self.export_budget_planned_battery_export = 0.0
+        self.export_budget_capped_minutes = []
+        self.predict_export_budget = {}
 
         for root in CONFIG_ROOTS:
             if os.path.exists(root):

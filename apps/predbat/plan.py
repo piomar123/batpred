@@ -5110,6 +5110,9 @@ class Plan:
                 self.predict_carbon_best = pred.predict_carbon_best
                 self.predict_clipped_best = pred.predict_clipped_best
                 self.predict_car_hold_best = pred.predict_car_hold_best
+                self.predict_export_budget = pred.predict_export_budget
+                self.export_budget_capped_minutes = pred.export_budget_capped_minutes
+                self.export_budget_planned_battery_export = pred.export_budget_planned_battery_export
 
             if save:
                 self.log(

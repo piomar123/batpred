@@ -143,6 +143,9 @@ SCENARIO_STATE_ATTRS = [
     "end_record",
     "metric_net_settlement_window_minutes",
     "net_settlement_seed",
+    "export_budget_mode",
+    "export_budget_cap_kwh",
+    "export_budget_seed",
 ]
 
 
@@ -822,6 +825,9 @@ def reset_net_settlement_base(my_predbat, minutes_now, import_rate=10.0, export_
     my_predbat.rate_gas = {}
     my_predbat.metric_net_settlement_window_minutes = 0
     my_predbat.net_settlement_seed = None
+    my_predbat.export_budget_mode = 0
+    my_predbat.export_budget_cap_kwh = 0.0
+    my_predbat.export_budget_seed = None
 
 
 def make_mixed_step_data(my_predbat, pv_kw, load_kw, pv_minutes=20, period=60):

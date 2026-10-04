@@ -9,6 +9,13 @@
 # pylint: disable=attribute-defined-outside-init
 """Tests for the export energy budget (export_budget_mode)"""
 
+import copy
+
+from const import PV_SCENARIO_NOMINAL
+from prediction import Prediction
+from utils import unpack_export_limit
+from tests.test_kernel_parity import reset_net_settlement_base
+from tests.test_infra import FIXTURE_MINUTES_NOW
 from export_budget import (
     EXPORT_BUDGET_OFF,
     EXPORT_BUDGET_PV_ORIGIN,
@@ -136,6 +143,154 @@ def test_replay_skips_counter_glitch():
     return failed
 
 
+# Hand-computed cases on a lossless, non-hybrid battery (6 kW, 0.5 kWh per 5 minute step).
+# Each row: name, soc_kw, seed (bucket, pv_share), pv_kw by minute range, load_kw, charge windows (start, end, limit),
+# export windows (start, end), end_record, and the expected (export_kwh, final_soc) per mode.
+BUDGET_CASES = [
+    # Grid-charged night then an evening export: pv_origin may only sell the 1 kWh PV part, pv_equivalent the 3 kWh bucket
+    {"name": "origin_night_charge", "soc": 2.0, "seed": (3.0, 0.5), "pv": [], "load": 0.0, "charge": [(0, 120, 10.0)], "export": [(180, 240)], "end": 240,
+     "expect": {0: (6.0, 4.0), 1: (1.0, 9.0), 2: (3.0, 7.0)}},
+    # Export with house load: house takes the grid part first, export stops when the PV part is gone, battery keeps covering the house
+    {"name": "origin_house_cover", "soc": 10.0, "seed": (1.5, 0.2), "pv": [], "load": 1.0, "charge": [], "export": [(0, 60)], "end": 60,
+     "expect": {0: (5.0, 4.0), 1: (2.0, 7.0), 2: (1.5, 7.5)}},
+    # Same with the starting SoC overridden (compare.py start_soc): the PV share applies to the new SoC
+    {"name": "origin_house_soc_override", "soc": 5.0, "seed": (1.5, 0.2), "pv": [], "load": 1.0, "charge": [], "export": [(0, 60)], "end": 60,
+     "expect": {0: (25.0 / 6.0, 0.0), 1: (1.0, 3.0), 2: (1.5, 2.5)}},
+    # PV during a forced export: PV is exported, the empty budget stops the battery adding to it
+    {"name": "equivalent_pv_during_export", "soc": 10.0, "seed": (0.0, 0.0), "pv": [(0, 60, 1.2)], "load": 0.0, "charge": [], "export": [(0, 60)], "end": 60,
+     "expect": {0: (7.2, 4.0), 1: (1.2, 10.0), 2: (1.2, 10.0)}},
+    # Grid charge window with sun: charge counts as PV up to the step's PV (0.2 of every 0.5), then export
+    {"name": "origin_sunny_charge", "soc": 0.0, "seed": (0.0, 0.0), "pv": [(0, 60, 2.4)], "load": 0.0, "charge": [(0, 60, 10.0)], "export": [(60, 120)], "end": 120,
+     "expect": {0: (6.0, 0.0), 1: (2.4, 3.6), 2: (2.4, 3.6)}},
+]
+
+
+def setup_budget_case(my_predbat, case):
+    """Configure my_predbat for one BUDGET_CASES row, returns the run_prediction arguments"""
+    minutes_now = FIXTURE_MINUTES_NOW
+    reset_net_settlement_base(my_predbat, minutes_now)
+    my_predbat.soc_max = 10.0
+    my_predbat.soc_kw = case["soc"]
+    my_predbat.reserve = 0.0
+    my_predbat.best_soc_min = 0.0
+    my_predbat.inverter_loss = 1.0
+    my_predbat.battery_loss = 1.0
+    my_predbat.battery_loss_discharge = 1.0
+    my_predbat.inverter_limit = 20 / 60.0
+    my_predbat.export_limit = 20 / 60.0
+    for attr in ("battery_rate_max_charge", "battery_rate_max_discharge", "battery_rate_max_export", "battery_rate_max_charge_dc", "charge_rate_now", "discharge_rate_now"):
+        setattr(my_predbat, attr, 6 / 60.0)
+    my_predbat.battery_rate_max_scaling = 1.0
+    my_predbat.battery_rate_max_scaling_discharge = 1.0
+    my_predbat.battery_rate_min = 0.0
+    my_predbat.export_budget_cap_kwh = 10.0
+    pv_step = {}
+    load_step = {}
+    for minute in range(0, my_predbat.forecast_minutes, 5):
+        pv_kw = 0.0
+        for start, end, kw in case["pv"]:
+            if start <= minute < end:
+                pv_kw = kw
+        pv_step[minute] = pv_kw / 12.0
+        load_step[minute] = case["load"] / 12.0
+    charge_window = [{"start": minutes_now + start, "end": minutes_now + end, "average": 10.0} for start, end, _ in case["charge"]]
+    charge_limit = [limit for _, _, limit in case["charge"]]
+    export_window = [{"start": minutes_now + start, "end": minutes_now + end, "average": 50.0} for start, end in case["export"]]
+    export_limits = [unpack_export_limit(0.0) for _ in case["export"]]
+    return {"pv_step": pv_step, "load_step": load_step, "charge_limit": charge_limit, "charge_window": charge_window, "export_window": export_window, "export_limits": export_limits, "end_record": case["end"]}
+
+
+def run_budget_case_python(my_predbat, case, mode, step=5, save=None):
+    """Run one BUDGET_CASES row through the Python engine with the given mode, returns (result, prediction)"""
+    args = setup_budget_case(my_predbat, case)
+    my_predbat.export_budget_mode = mode
+    my_predbat.export_budget_seed = case["seed"] if mode else None
+    my_predbat.prediction_kernel_enable = False
+    pv, load = args["pv_step"], args["load_step"]
+    prediction = Prediction(my_predbat, pv, pv, load, load, pv, load)
+    result = prediction.run_prediction(args["charge_limit"], args["charge_window"], args["export_window"], args["export_limits"], PV_SCENARIO_NOMINAL, args["end_record"], save=save, step=step, cache=False)
+    return result, prediction
+
+
+def test_budget_engine_cases(my_predbat):
+    """Hand-computed export and final SoC for every case and mode"""
+    failed = False
+    for case in BUDGET_CASES:
+        for mode, (expect_export, expect_soc) in case["expect"].items():
+            result, _ = run_budget_case_python(my_predbat, case, mode)
+            export_kwh, final_soc = result[3], result[5]
+            # Results are rounded to 4 decimal places
+            if abs(export_kwh - expect_export) > 1e-3 or abs(final_soc - expect_soc) > 1e-3:
+                print("ERROR: export_budget case {} mode {}: export {} soc {} expected export {} soc {}".format(case["name"], mode, export_kwh, final_soc, expect_export, expect_soc))
+                failed = True
+    return failed
+
+
+def test_budget_parts_invariant(my_predbat):
+    """pv_origin's PV part stays within [0, soc_max] and the bucket within [0, cap] across lossy random runs"""
+    import random
+    from tests.test_kernel_parity import apply_random_scenario, make_step_data, make_windows
+    from tests.test_infra import reset_inverter, reset_rates
+
+    failed = False
+    # The fixture has one car; random scenarios use up to two, so widen the car lists for this test only
+    saved_car_lists = {attr: value for attr, value in vars(my_predbat).items() if attr.startswith("car_charging") and isinstance(value, list) and len(value) == 1}
+    for attr, value in saved_car_lists.items():
+        setattr(my_predbat, attr, value + [copy.deepcopy(value[0]) for _ in range(3)])
+    for seed in range(20):
+        rng = random.Random(seed + 4000000)
+        reset_inverter(my_predbat)
+        reset_rates(my_predbat, 10.0, 5.0)
+        my_predbat.battery_rate_max_export = my_predbat.battery_rate_max_discharge
+        apply_random_scenario(my_predbat, rng)
+        pv_step, pv10_step, load_step, load10_step = make_step_data(my_predbat, rng=rng)
+        charge_window = make_windows(rng, my_predbat.minutes_now, my_predbat.forecast_minutes, 2)
+        charge_limit = [my_predbat.soc_max for _ in charge_window]
+        export_window = make_windows(rng, my_predbat.minutes_now, my_predbat.forecast_minutes, 2)
+        export_limits = [unpack_export_limit(0.0) for _ in export_window]
+        for mode in (1, 2):
+            my_predbat.export_budget_mode = mode
+            my_predbat.export_budget_cap_kwh = 0.0
+            my_predbat.export_budget_seed = (rng.uniform(0, my_predbat.soc_max), rng.uniform(0, 1))
+            my_predbat.prediction_kernel_enable = False
+            prediction = Prediction(my_predbat, pv_step, pv10_step, load_step, load10_step)
+            prediction.run_prediction(charge_limit, charge_window, export_window, export_limits, PV_SCENARIO_NOMINAL, my_predbat.forecast_minutes, save="best", cache=False)
+            for minute, value in prediction.predict_export_budget.items():
+                if value < -1e-9 or value > my_predbat.soc_max + 1e-9:
+                    print("ERROR: export_budget invariant seed {} mode {} minute {} value {} soc_max {}".format(seed, mode, minute, value, my_predbat.soc_max))
+                    failed = True
+                    break
+    for attr, value in saved_car_lists.items():
+        setattr(my_predbat, attr, value)
+    my_predbat.export_budget_mode = 0
+    my_predbat.export_budget_seed = None
+    return failed
+
+
+def test_budget_fast_mode_step(my_predbat):
+    """The cap holds with 10 minute steps (Python fast mode, kernel unavailable)"""
+    case = BUDGET_CASES[1]
+    result, _ = run_budget_case_python(my_predbat, case, 1, step=10)
+    if not (0 < result[3] <= 2.0 + 1e-6):
+        print("ERROR: export_budget fast mode exported {} (budget 2.0)".format(result[3]))
+        return True
+    return False
+
+
+def test_budget_save_outputs(my_predbat):
+    """save='best' records capped minutes and the planned battery export"""
+    case = BUDGET_CASES[1]
+    _, prediction = run_budget_case_python(my_predbat, case, 1, save="best")
+    failed = False
+    if abs(prediction.export_budget_planned_battery_export - 2.0) > 1e-6:
+        print("ERROR: export_budget planned battery export {} expected 2.0".format(prediction.export_budget_planned_battery_export))
+        failed = True
+    if not prediction.export_budget_capped_minutes:
+        print("ERROR: export_budget capped minutes empty for a capped export")
+        failed = True
+    return failed
+
+
 def run_export_budget_tests(my_predbat):
     """Run all export budget tests, returns True on failure"""
     print("**** Running export budget tests ****")
@@ -146,6 +301,16 @@ def run_export_budget_tests(my_predbat):
     failed |= test_update_pv_origin()
     failed |= test_replay()
     failed |= test_replay_skips_counter_glitch()
+    from tests.test_kernel_parity import snapshot_scenario_state, restore_scenario_state
+
+    state = snapshot_scenario_state(my_predbat)
+    try:
+        failed |= test_budget_engine_cases(my_predbat)
+        failed |= test_budget_parts_invariant(my_predbat)
+        failed |= test_budget_fast_mode_step(my_predbat)
+        failed |= test_budget_save_outputs(my_predbat)
+    finally:
+        restore_scenario_state(my_predbat, state)
     if not failed:
         print("PASS")
     return failed
