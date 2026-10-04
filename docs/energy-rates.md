@@ -690,3 +690,32 @@ Once the integration is active, update `apps.yaml` to link Predbat to the Carbon
   # Carbon Intensity data from National grid
   carbon_intensity: 're:(sensor.carbon_intensity_uk_sensor)'
 ```
+
+## Export energy budget
+
+Some prosumer schemes only let a household sell energy its own PV produced - for example Poland,
+where energy bought from the grid to be stored may not be resold without a licence. Predbat can plan
+battery exports within such a rule. Set in `apps.yaml`:
+
+```yaml
+  export_budget_mode: pv_origin   # off (default) | pv_origin | pv_equivalent
+  # export_budget_cap_kwh: 7.1    # pv_equivalent only, defaults to the battery size
+```
+
+- **pv_origin** (recommended): Predbat tracks how much of the stored energy came from PV and how much
+  from the grid. Charging counts as PV up to the PV produced at the time, the rest as grid. Energy the
+  house (and car, iBoost) uses comes from the grid part first; only the PV part may be force exported.
+- **pv_equivalent**: a bucket that PV production fills and every export (direct PV included) drains,
+  capped at the battery size. The battery may force export while the bucket has energy. This can sell
+  grid-charged energy when the bucket has credit, so it is the less strict reading.
+
+Only battery-to-grid export is limited; PV surplus export and grid charging for your own use are not.
+When the budget runs out during an export window the battery keeps covering the house and only the
+export stops. Manual forced exports are limited too; set the mode to `off` to export without it.
+
+Each cycle Predbat replays the last 7 days of `pv_today`, `export_today`, `import_today` and
+`load_today` history to find where the budget stands, and publishes `predbat.export_budget`
+(exportable kWh now, with `planned_battery_export_kwh` and `noncompliant_export_kwh` - export in the
+last 7 days the rule would not have allowed).
+
+This is a planning aid, not legal advice. Check the rules that apply to you.
