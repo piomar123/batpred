@@ -712,6 +712,8 @@ battery exports within such a rule. Set in `apps.yaml`:
 Only battery-to-grid export is limited; PV surplus export and grid charging for your own use are not.
 When the budget runs out during an export window the battery keeps covering the house and only the
 export stops. Manual forced exports are limited too; set the mode to `off` to export without it.
+Because the inverter exports at full power down to a window's target SoC, Predbat never sets that
+target below the current SoC minus the energy the budget still allows.
 
 Each cycle Predbat replays the last 7 days of `pv_today`, `export_today`, `import_today` and
 `load_today` history to find where the budget stands, and publishes `predbat.export_budget`
