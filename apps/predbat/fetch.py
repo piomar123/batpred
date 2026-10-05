@@ -40,7 +40,7 @@ from const import (
 from predbat_metrics import metrics
 from futurerate import FutureRate
 from axle import fetch_axle_sessions, load_axle_slot, fetch_axle_active
-from export_budget import EXPORT_BUDGET_OFF, EXPORT_BUDGET_MODE_NAMES, parse_export_budget_mode, export_budget_replay
+from export_budget import EXPORT_BUDGET_OFF, EXPORT_BUDGET_PV_ORIGIN, EXPORT_BUDGET_MODE_NAMES, EXPORT_BUDGET_REPLAY_DAYS, parse_export_budget_mode, export_budget_replay
 
 import copy
 
@@ -1406,12 +1406,56 @@ class Fetch:
         if not self.export_budget_mode:
             return
         cap = self.export_budget_cap_kwh if self.export_budget_cap_kwh > 0 else self.soc_max
-        seed, noncompliant, steps = export_budget_replay(self.export_budget_mode, self.pv_today, self.export_today, self.import_today, self.load_minutes, self.soc_max, cap)
+        soc_history = {}
+        if self.export_budget_mode == EXPORT_BUDGET_PV_ORIGIN:
+            soc_history = self.fetch_export_budget_soc_history()
+            if not soc_history:
+                self.log("Warn: Export energy budget has no battery SoC history - estimating the battery flow from pv/import/export/load, which counts conversion losses as PV charge")
+        seed, noncompliant, steps = export_budget_replay(self.export_budget_mode, self.pv_today, self.export_today, self.import_today, self.load_minutes, self.soc_max, cap, soc_history=soc_history)
         if seed is None:
             self.log("Warn: Export energy budget has no usable pv/export/import/load history - treating nothing as exportable")
         self.export_budget_seed = seed
         self.export_budget_noncompliant_kwh = noncompliant
         self.export_budget_replay_steps = steps
+
+    def fetch_export_budget_soc_history(self):
+        """Stored kWh keyed by minutes ago over the export budget replay window, summed across inverters.
+
+        Read from each inverter's soc_percent (or soc_kw) sensor history. Returns {} when any inverter has none, so the
+        replay falls back to estimating the battery flow.
+        """
+        days = EXPORT_BUDGET_REPLAY_DAYS + 1
+        total = {}
+        counts = {}
+        for inverter in self.inverters:
+            soc_max = getattr(inverter, "soc_max", 0) or 0
+            percent_sensor = self.get_arg("soc_percent", indirect=False, index=inverter.id)
+            kw_sensor = self.get_arg("soc_kw", indirect=False, index=inverter.id)
+            sensor = percent_sensor or kw_sensor
+            if not isinstance(sensor, str) or not sensor or (percent_sensor and soc_max <= 0):
+                return {}
+            history = self.get_history_wrapper(entity_id=sensor, days=days, required=False)
+            if not history or not history[0]:
+                return {}
+            data, _ = minute_data(
+                history[0],
+                days,
+                self.now_utc,
+                "state",
+                "last_updated",
+                backwards=True,
+                clean_increment=False,
+                smoothing=False,
+                divide_by=1.0,
+                scale=soc_max / 100.0 if percent_sensor else 1.0,
+                required_unit="%" if percent_sensor else "kWh",
+            )
+            if not data:
+                return {}
+            for minute, value in data.items():
+                total[minute] = total.get(minute, 0.0) + value
+                counts[minute] = counts.get(minute, 0) + 1
+        return {minute: value for minute, value in total.items() if counts[minute] == len(self.inverters)}
 
     def fetch_sensor_data_car_planning(self):
         # Work out car plan?

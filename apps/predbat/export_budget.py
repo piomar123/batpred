@@ -20,6 +20,8 @@ The step functions are the reference the prediction engines follow. prediction_k
 them inline, so the arithmetic must not change without a kernel parity revision bump.
 """
 
+import math
+
 EXPORT_BUDGET_OFF = 0
 EXPORT_BUDGET_PV_ORIGIN = 1
 EXPORT_BUDGET_PV_EQUIVALENT = 2
@@ -88,6 +90,13 @@ def export_budget_update(mode, bucket, pv_part, grid_part, soc_before, soc_after
     return bucket, pv_part, grid_part
 
 
+def export_budget_floor_percent(soc, exportable, soc_max):
+    """Lowest export target (whole percent, rounded up) that cannot sell more than `exportable` stored kWh from `soc`"""
+    if soc_max <= 0:
+        return 0
+    return min(max(int(math.ceil((soc - exportable) * 100.0 / soc_max - 1e-6)), 0), 100)
+
+
 def _replay_delta(data, ago, step):
     """Energy in the step ending `ago` minutes ago, None for a counter glitch"""
     value = data.get(ago, 0.0) - data.get(ago + step, 0.0)
@@ -96,23 +105,42 @@ def _replay_delta(data, ago, step):
     return max(value, 0.0)
 
 
-def export_budget_replay(mode, pv_today, export_today, import_today, load_minutes, soc_max, cap, minutes=EXPORT_BUDGET_REPLAY_DAYS * 24 * 60, step=5):
+def _replay_soc_delta(soc_history, ago, step):
+    """Measured change of stored energy in the step ending `ago` minutes ago, None when unknown or a glitch"""
+    if ago not in soc_history or (ago + step) not in soc_history:
+        return None
+    value = soc_history[ago] - soc_history[ago + step]
+    if abs(value) > EXPORT_BUDGET_MAX_STEP_KWH:
+        return None
+    return value
+
+
+def export_budget_replay(mode, pv_today, export_today, import_today, load_minutes, soc_max, cap, minutes=EXPORT_BUDGET_REPLAY_DAYS * 24 * 60, step=5, soc_history=None):
     """Replay measured history (cumulative series keyed by minutes ago) through the budget rules.
 
     Returns (seed, noncompliant_kwh, steps). seed is (bucket, pv_share), or None when there is no usable
-    history. Losses are not modelled, so for pv_origin only the PV share of the stored energy is kept;
-    the prediction applies it to the real SoC. noncompliant_kwh is battery export the rules did not allow.
+    history. noncompliant_kwh is battery export the rules did not allow.
+
+    pv_origin labels battery flow per step. With soc_history (stored kWh keyed by minutes ago) the flow is the
+    measured SoC change, starting from the stored energy at the start of the window counted as grid; a drop the
+    house and the meter do not explain (losses, BMS resync) comes off the PV part first. Without it the flow is
+    estimated as PV + import - export - load, which reads conversion losses as charge, so it is only a fallback.
+    Only the PV share of the stored energy is kept; the prediction applies it to the real SoC.
     """
     series = [pv_today, export_today]
+    use_soc = False
     if mode == EXPORT_BUDGET_PV_ORIGIN:
         series += [import_today, load_minutes]
+        use_soc = bool(soc_history)
+        if use_soc:
+            series.append(soc_history)
     if any(not data for data in series):
         return None, 0.0, 0
     available = min([minutes] + [max(data.keys()) for data in series])
     available = (available // step) * step
     bucket = 0.0
     pv_part = 0.0
-    grid_part = 0.0
+    grid_part = soc_history.get(available, 0.0) if use_soc else 0.0
     noncompliant = 0.0
     steps = 0
     for ago in range(available - step, -1, -step):
@@ -128,7 +156,12 @@ def export_budget_replay(mode, pv_today, export_today, import_today, load_minute
             load = _replay_delta(load_minutes, ago, step)
             if imported is None or load is None:
                 continue
-            flow = pv + imported - exported - load
+            if use_soc:
+                flow = _replay_soc_delta(soc_history, ago, step)
+                if flow is None:
+                    continue
+            else:
+                flow = pv + imported - exported - load
             if flow > 0:
                 pv_in = min(flow, pv)
                 pv_part += pv_in
@@ -137,6 +170,11 @@ def export_budget_replay(mode, pv_today, export_today, import_today, load_minute
                 out = -flow
                 house = min(out, max(load - pv, 0.0))
                 to_grid = out - house
+                unexplained = 0.0
+                if use_soc:
+                    # The meter bounds what can have left for the grid; the rest is loss or a SoC resync
+                    unexplained = max(to_grid - exported, 0.0)
+                    to_grid -= unexplained
                 from_grid = min(grid_part, house)
                 grid_part -= from_grid
                 pv_part = max(pv_part - (house - from_grid), 0.0)
@@ -145,6 +183,9 @@ def export_budget_replay(mode, pv_today, export_today, import_today, load_minute
                 excess = to_grid - from_pv
                 noncompliant += excess
                 grid_part = max(grid_part - excess, 0.0)
+                from_pv = min(pv_part, unexplained)
+                pv_part -= from_pv
+                grid_part = max(grid_part - (unexplained - from_pv), 0.0)
             total = pv_part + grid_part
             if soc_max > 0 and total > soc_max:
                 pv_part *= soc_max / total

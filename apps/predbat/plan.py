@@ -38,7 +38,9 @@ from const import (
     EXPORT_MODE_TARGET,
     EXPORT_MODE_FREEZE,
     EXPORT_MODE_IDLE,
+    RUN_EVERY,
 )
+from export_budget import EXPORT_BUDGET_PV_EQUIVALENT, export_budget_floor_percent
 
 from utils import (
     calc_percent_limit,
@@ -63,7 +65,6 @@ from utils import (
 from prediction import Prediction
 from prediction_kernel import kernel_status_summary, set_window_start
 from predbat_metrics import metrics
-import math
 import time
 
 # How many windows the post-settle plan pass revisits when calculate_second_pass is off. The near-term
@@ -2250,6 +2251,10 @@ class Plan:
             self.plan_last_updated = self.now_utc
             self.plan_last_updated_minutes = self.minutes_now
 
+        # Export energy budget: re-check the export running now against the measured state every cycle, so a kept
+        # plan or a plan clipped from an earlier forecast can never command more export than the budget allows
+        self.apply_export_budget_floor()
+
         # Final simulation of base
         metric, import_kwh_battery, import_kwh_house, export_kwh, soc_min, soc, soc_min_minute, battery_cycle, metric_keep, final_iboost, final_carbon_g = self.run_prediction(
             self.charge_limit, self.charge_window, self.export_window, self.export_limits, False, save="base" if publish else None, end_record=self.end_record
@@ -3604,6 +3609,29 @@ class Plan:
                 window["target"] = 0
         return charge_window_best, charge_limit_best
 
+    def apply_export_budget_floor(self):
+        """Hold export windows running now, or starting before the next cycle, at or above the measured SoC minus the
+        energy the export budget allows now (seeded from history every cycle). The inverter force exports at full power
+        down to the target while the battery also covers the house, so a lower target could sell more than the budget.
+        """
+        if not self.export_budget_mode:
+            return
+        seed = self.export_budget_seed
+        if self.export_budget_mode == EXPORT_BUDGET_PV_EQUIVALENT:
+            stored_to_ac = self.battery_loss_discharge * self.inverter_loss
+            exportable = seed[0] / stored_to_ac if seed and stored_to_ac > 0 else 0.0
+        else:
+            exportable = self.soc_kw * seed[1] if seed else 0.0
+        floor_percent = export_budget_floor_percent(self.soc_kw, exportable, self.soc_max)
+        for window_n, window in enumerate(self.export_window_best):
+            limit = self.export_limits_best[window_n]
+            if window["start"] >= self.minutes_now + RUN_EVERY or window["end"] <= self.minutes_now or export_mode_of(limit) != EXPORT_MODE_TARGET:
+                continue
+            if (export_target_of(limit) or 0) < floor_percent:
+                self.export_limits_best[window_n] = pack_export_limit(EXPORT_MODE_TARGET, floor_percent, export_power_of(limit))
+                window["target"] = max(window.get("target", 0), float(floor_percent))
+                self.log("Export energy budget: export {} - {} target raised to {}% (SoC {} kWh, exportable {} kWh)".format(self.time_abs_str(window["start"]), self.time_abs_str(window["end"]), floor_percent, dp2(self.soc_kw), dp2(exportable)))
+
     def clip_export_slots(self, minutes_now, predict_soc, export_window_best, export_limits_best, record_export_windows, step, budget_exportable=None):
         """
         Clip export slots to the right length
@@ -3669,8 +3697,7 @@ class Plan:
                     # also covers the house meanwhile, so a target below the start SoC minus the exportable budget could
                     # sell more than the budget allows. Never command below that floor; rounded up so it never allows more.
                     if self.export_budget_mode and budget_exportable is not None and export_mode_of(limit) == EXPORT_MODE_TARGET and predict_minute_start in budget_exportable:
-                        floor_soc = predict_soc[predict_minute_start] - budget_exportable[predict_minute_start]
-                        floor_percent = min(max(int(math.ceil(floor_soc * 100.0 / self.soc_max - 1e-6)), 0), 100) if self.soc_max > 0 else 0
+                        floor_percent = export_budget_floor_percent(predict_soc[predict_minute_start], budget_exportable[predict_minute_start], self.soc_max)
                         current = export_limits_best[window_n]
                         if floor_percent > (export_target_of(current) or 0):
                             export_limits_best[window_n] = pack_export_limit(EXPORT_MODE_TARGET, floor_percent, export_power_of(current))

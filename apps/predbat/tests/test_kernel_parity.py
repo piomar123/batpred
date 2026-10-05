@@ -1111,11 +1111,28 @@ def run_export_budget_parity_tests(my_predbat):
     failed = False
     state = snapshot_scenario_state(my_predbat)
     try:
-        # Lossless (as hand-computed), lossy, and a lossy hybrid inverter with an export limit below the battery rate
+        # Lossless (as hand-computed), lossy, a lossy hybrid inverter with an export limit below the battery rate, and lossy with iBoost
         variants = {
             "lossless": {},
             "lossy": {"inverter_loss": 0.96, "battery_loss": 0.95, "battery_loss_discharge": 0.95},
             "lossy_hybrid": {"inverter_loss": 0.96, "battery_loss": 0.95, "battery_loss_discharge": 0.95, "inverter_hybrid": True, "export_limit": 4 / 60.0},
+            # iBoost solar excess reads the grid balance the cap has just changed
+            "lossy_iboost": {
+                "inverter_loss": 0.96,
+                "battery_loss": 0.95,
+                "battery_loss_discharge": 0.95,
+                "iboost_enable": True,
+                "iboost_solar": True,
+                "iboost_solar_excess": True,
+                "iboost_on_export": True,
+                "iboost_max_power": 3 / 60.0,
+                "iboost_max_energy": 100.0,
+                "iboost_min_power": 0.0,
+                "iboost_min_soc": 0.0,
+                "iboost_rate_threshold": 9999.0,
+                "iboost_rate_threshold_export": 9999.0,
+                "iboost_today": 0.0,
+            },
         }
         for case, mode, net_window, variant in itertools.product(BUDGET_CASES, (0, 1, 2), (0, 60), variants):
             args = setup_budget_case(my_predbat, case)

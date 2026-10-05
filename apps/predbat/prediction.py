@@ -1375,6 +1375,8 @@ class Prediction(PredictionBatch):
                         battery_draw -= (battery_export_ac - allowed) / inverter_loss
                         battery_ac = battery_draw * inverter_loss
                         battery_export_ac = allowed
+                        # The iBoost solar excess below must only see the export left after the cap
+                        diff = get_diff(battery_draw, pv_dc, pv_ac, load_yesterday, inverter_loss, inverter_loss_recp)
                         if save:
                             export_budget_capped_minutes.append(minute_absolute)
                 budget_house_frac = house_from_battery_ac / battery_ac if battery_ac > 0 else 1.0

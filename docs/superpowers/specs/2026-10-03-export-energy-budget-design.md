@@ -82,6 +82,11 @@ settlement. The state (`B`, or the PV/grid parts) is carried through the step lo
   `prune_dead_plan_slots` drops windows that achieve nothing. Every 5-minute replan starts from
   the measured state, so if PV under-delivers the export stops by itself. (Added after the
   2026-10-03 snapshot replay showed a capped window still commanded down to 18%.)
+- **Measured floor every cycle:** a kept plan (`metric_min_improvement_plan`) or a cycle without a
+  recompute keeps targets clipped from an earlier forecast. `calculate_plan` therefore raises the
+  target of every export window running now, or starting before the next cycle, to at least
+  "measured `soc_kw` − exportable now" (from the seed) before the final simulations and
+  `execute_plan`. (Added after the whole-branch review.)
 - **Manual forced exports are capped too.** A compliance guard should not have a quiet bypass.
   The log notes when a manual export window was capped; switching the mode to `off` is the
   explicit override.
@@ -95,9 +100,13 @@ need no migration.
 - A pure function replays the last **7 days** (or what exists) of 5-minute steps through the same
   rules and returns the seed for "now", passed to the prediction like `net_settlement_seed`.
 - **`pv_equivalent`:** `B` from PV and export history, starting at 0.
-- **`pv_origin`:** per step, battery flow = PV + import − export − load (losses not modelled).
-  Charge and discharge are labelled as in the engine. The replay starts with the battery assumed
-  all grid. Only the resulting **PV share** is kept and applied to the current `soc_kw`
+- **`pv_origin`:** per step, battery flow = the measured change of stored energy from 7 days of
+  the inverters' `soc_percent` (or `soc_kw`) history, summed across inverters. Charge and discharge
+  are labelled as in the engine; battery output the house and the export meter don't explain
+  (losses, BMS resync) comes off the PV part first. The replay starts with the stored energy at the
+  start of the window counted as grid. Without SoC history (`Warn:`) the flow is estimated as
+  PV + import − export − load, which reads conversion losses as PV charge (seen in real data:
+  +1.3 to +3.6 kWh/day), so that path is only a fallback. Only the resulting **PV share** is kept and applied to the current `soc_kw`
   (`pv_part = share × soc_kw`), so modelling error cannot drift the parts away from real SoC.
 - **No usable history:** `pv_origin` assumes all grid (no battery export until PV charges it),
   `pv_equivalent` starts at 0. Both log a `Warn:`.
@@ -182,7 +191,7 @@ exports 825 kWh of grid energy, more than its wear at 7 gr/kWh.
 ## Kernel and deployment
 
 - `PkContext` gains the mode, cap and seed fields at the end; kernel ABI and parity revision
-  bump (local numbering: ABI 1009 → 1010, parity 1017 → 1018).
+  bump (local numbering: ABI 1009 → 1010, parity 1017 → 1019; 1018 was never deployed).
 - Local: new `predbat/patches/` entry in `home-assistant-raspberry4` with the same
   build/verify/rollback steps as net settlement; aarch64 kernel rebuilt on the Pi; enabled with
   `pv_origin`.

@@ -133,6 +133,36 @@ def test_replay():
     return failed
 
 
+def test_replay_measured_soc():
+    """pv_origin with measured SoC history: battery flow is the SoC change, so losses and BMS resyncs cannot create PV energy"""
+    failed = False
+    zero = [0.0] * 18
+    # 6 steps of grid charge (5 kWh), then 12 sunny steps with the battery held: 1 kWh PV, 0.97 exported (3% loss)
+    pv = [0.0] * 6 + [1.0] * 12
+    imp = [5.0 / 6] * 6 + [0.0] * 12
+    exp = [0.0] * 6 + [0.97] * 12
+    soc = [5.0 / 6] * 6 + [0.0] * 12
+    seed_flow, _, _ = export_budget_replay(EXPORT_BUDGET_PV_ORIGIN, cumulative(pv), cumulative(exp), cumulative(imp), cumulative(zero), 10.0, 10.0)
+    seed, noncompliant, steps = export_budget_replay(EXPORT_BUDGET_PV_ORIGIN, cumulative(pv), cumulative(exp), cumulative(imp), cumulative(zero), 10.0, 10.0, soc_history=cumulative(soc))
+    # Without SoC history the loss is read as PV charge (the fallback); with it the stored energy stays all grid
+    failed = check(failed, seed_flow[1] > 0.01, "flow fallback should show the loss as PV charge {}".format(seed_flow))
+    failed = check(failed, steps == 18 and close(seed[1], 0.0) and close(noncompliant, 0.0), "measured SoC phantom charge {} {} {}".format(seed, noncompliant, steps))
+    # 2 kWh PV charge, 3 kWh grid charge, then an unexplained 0.3 kWh drop (no load, no export): taken from the PV part first
+    pv = [1.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+    imp = [0.0, 0.0, 1.0, 1.0, 1.0, 0.0]
+    soc = [1.0, 1.0, 1.0, 1.0, 1.0, -0.3]
+    zero = [0.0] * 6
+    seed, noncompliant, steps = export_budget_replay(EXPORT_BUDGET_PV_ORIGIN, cumulative(pv), cumulative(zero), cumulative(imp), cumulative(zero), 10.0, 10.0, soc_history=cumulative(soc))
+    failed = check(failed, close(seed[1], 1.7 / 4.7) and close(noncompliant, 0.0), "measured SoC unexplained drop {} {}".format(seed, noncompliant))
+    # Grid charge 2 kWh, then 1 kWh exported from the battery with no PV: non-compliant
+    seed, noncompliant, steps = export_budget_replay(EXPORT_BUDGET_PV_ORIGIN, cumulative([0.0] * 3), cumulative([0.0, 0.0, 1.0]), cumulative([1.0, 1.0, 0.0]), cumulative([0.0] * 3), 10.0, 10.0, soc_history=cumulative([1.0, 1.0, -1.0]))
+    failed = check(failed, close(noncompliant, 1.0) and close(seed[1], 0.0), "measured SoC non-compliant {} {}".format(seed, noncompliant))
+    # SoC history starting part-way: the stored energy at the start counts as grid
+    seed, noncompliant, steps = export_budget_replay(EXPORT_BUDGET_PV_ORIGIN, cumulative([1.0]), cumulative([0.0]), cumulative([0.0]), cumulative([0.0]), 10.0, 10.0, soc_history={5: 3.0, 0: 4.0})
+    failed = check(failed, close(seed[1], 0.25), "measured SoC initial grid {}".format(seed))
+    return failed
+
+
 def test_replay_skips_counter_glitch():
     """A counter reset pair (+300 then -300 kWh) is skipped, not counted"""
     failed = False
@@ -329,6 +359,65 @@ def test_seed_hook(my_predbat):
     return failed
 
 
+def test_soc_history_fetch(my_predbat):
+    """The SoC history comes from each inverter's soc_percent (or soc_kw) sensor, in stored kWh keyed by minutes ago, summed"""
+    from datetime import timedelta
+
+    failed = False
+    now = my_predbat.now_utc
+    records = [{"last_updated": (now - timedelta(minutes=60)).isoformat(), "state": "50"}, {"last_updated": (now - timedelta(minutes=30)).isoformat(), "state": "60"}]
+    saved_soc_max = [inverter.__dict__.get("soc_max", "missing") for inverter in my_predbat.inverters]
+    for inverter in my_predbat.inverters:
+        inverter.soc_max = 10.0
+    my_predbat.args["soc_percent"] = "sensor.test_battery_soc"
+    my_predbat.args.pop("soc_kw", None)
+    my_predbat.get_history_wrapper = lambda entity_id, days=30, required=True, tracked=True: [records]
+    try:
+        history = my_predbat.fetch_export_budget_soc_history()
+        total = 10.0 * len(my_predbat.inverters)
+        if not history or abs(history.get(0, -1) - 0.6 * total) > 1e-6 or abs(history.get(45, -1) - 0.5 * total) > 1e-6:
+            print("ERROR: export_budget SoC history now {} 45 minutes ago {} expected {} / {}".format(history.get(0) if history else None, history.get(45) if history else None, 0.6 * total, 0.5 * total))
+            failed = True
+        my_predbat.get_history_wrapper = lambda entity_id, days=30, required=True, tracked=True: []
+        if my_predbat.fetch_export_budget_soc_history():
+            print("ERROR: export_budget SoC history should be empty without sensor history")
+            failed = True
+    finally:
+        del my_predbat.get_history_wrapper
+        for inverter, soc_max in zip(my_predbat.inverters, saved_soc_max):
+            if soc_max == "missing":
+                del inverter.soc_max
+            else:
+                inverter.soc_max = soc_max
+    return failed
+
+
+def test_seed_hook_measured_soc(my_predbat):
+    """The pv_origin seed uses the measured SoC history when there is one, and falls back to the flow estimate otherwise"""
+    failed = False
+    pv = [0.0] * 6 + [1.0] * 12
+    my_predbat.pv_today = cumulative(pv)
+    my_predbat.export_today = cumulative([0.0] * 6 + [0.97] * 12)
+    my_predbat.import_today = cumulative([5.0 / 6] * 6 + [0.0] * 12)
+    my_predbat.load_minutes = cumulative([0.0] * 18)
+    my_predbat.soc_max = 10.0
+    my_predbat.export_budget_cap_kwh = 0.0
+    my_predbat.export_budget_mode = 1
+    soc = cumulative([5.0 / 6] * 6 + [0.0] * 12)
+    for history, expect_pv in ((soc, False), ({}, True)):
+        my_predbat.fetch_export_budget_soc_history = lambda history=history: history
+        try:
+            my_predbat.update_export_budget_seed()
+        finally:
+            del my_predbat.fetch_export_budget_soc_history
+        share = my_predbat.export_budget_seed[1] if my_predbat.export_budget_seed else None
+        if share is None or (share > 0.01) != expect_pv:
+            print("ERROR: export_budget seed hook with SoC history {} gave share {}".format(bool(history), share))
+            failed = True
+    my_predbat.export_budget_mode = 0
+    return failed
+
+
 def test_publish_sensor(my_predbat):
     """The sensor carries the agreed state and attributes and the manual export note is logged"""
     failed = False
@@ -415,6 +504,81 @@ def test_clip_budget_floor(my_predbat):
     return failed
 
 
+def test_measured_floor(my_predbat):
+    """Every cycle the export window running now (or starting before the next cycle) is held at or above measured SoC minus the budget left now"""
+    from const import EXPORT_MODE_TARGET, EXPORT_MODE_FREEZE
+    from utils import pack_export_limit, export_target_of, export_mode_of
+
+    failed = False
+    minutes_now = FIXTURE_MINUTES_NOW
+    my_predbat.minutes_now = minutes_now
+    my_predbat.soc_max = 10.0
+    my_predbat.soc_kw = 5.0
+    my_predbat.battery_loss_discharge = 1.0
+    my_predbat.inverter_loss = 1.0
+    # mode, seed, expected target of the running window: pv_origin 20% of 5 kWh -> 1 kWh exportable -> 40%;
+    # pv_equivalent bucket 2 kWh -> 30%; off -> unchanged 10%; no history -> nothing exportable -> 50%
+    for mode, seed, expect in ((1, (0.0, 0.2), 40), (2, (2.0, 0.0), 30), (0, (0.0, 0.2), 10), (1, None, 50)):
+        my_predbat.export_budget_mode = mode
+        my_predbat.export_budget_seed = seed
+        my_predbat.export_window_best = [
+            {"start": minutes_now - 30, "end": minutes_now + 30, "average": 50.0, "target": 10.0},
+            {"start": minutes_now + 3, "end": minutes_now + 30, "average": 50.0, "target": 10.0},
+            {"start": minutes_now + 120, "end": minutes_now + 150, "average": 50.0, "target": 10.0},
+            {"start": minutes_now - 5, "end": minutes_now + 30, "average": 50.0, "target": 99.0},
+        ]
+        my_predbat.export_limits_best = [pack_export_limit(EXPORT_MODE_TARGET, 10, 1.0), pack_export_limit(EXPORT_MODE_TARGET, 10, 1.0), pack_export_limit(EXPORT_MODE_TARGET, 10, 1.0), pack_export_limit(EXPORT_MODE_FREEZE)]
+        my_predbat.apply_export_budget_floor()
+        targets = [export_target_of(limit) for limit in my_predbat.export_limits_best[:3]]
+        if targets != [expect, expect, 10] or my_predbat.export_window_best[0]["target"] != expect:
+            print("ERROR: export_budget measured floor mode {} seed {} gave {} (window {}) expected [{}, {}, 10]".format(mode, seed, targets, my_predbat.export_window_best[0]["target"], expect, expect))
+            failed = True
+        if export_mode_of(my_predbat.export_limits_best[3]) != EXPORT_MODE_FREEZE:
+            print("ERROR: export_budget measured floor changed a freeze window: {}".format(my_predbat.export_limits_best[3]))
+            failed = True
+    my_predbat.export_budget_mode = 0
+    my_predbat.export_budget_seed = None
+    return failed
+
+
+def test_budget_iboost_excess(my_predbat):
+    """iBoost solar-excess diversion only sees the export left after the cap, so the cap never makes the house import"""
+    failed = False
+    case = BUDGET_CASES[1]
+    iboost = {
+        "iboost_enable": True,
+        "iboost_solar": True,
+        "iboost_solar_excess": True,
+        "iboost_on_export": True,
+        "iboost_max_power": 3 / 60.0,
+        "iboost_max_energy": 100.0,
+        "iboost_min_power": 0.0,
+        "iboost_min_soc": 0.0,
+        "iboost_rate_threshold": 9999.0,
+        "iboost_rate_threshold_export": 9999.0,
+        "iboost_today": 0.0,
+    }
+    saved = {attr: getattr(my_predbat, attr, None) for attr in iboost}
+    try:
+        for mode in (1, 2):
+            args = setup_budget_case(my_predbat, case)
+            for attr, value in iboost.items():
+                setattr(my_predbat, attr, value)
+            my_predbat.export_budget_mode = mode
+            my_predbat.export_budget_seed = case["seed"]
+            my_predbat.prediction_kernel_enable = False
+            pv, load = args["pv_step"], args["load_step"]
+            prediction = Prediction(my_predbat, pv, pv, load, load, pv, load)
+            result = prediction.run_prediction(args["charge_limit"], args["charge_window"], args["export_window"], args["export_limits"], PV_SCENARIO_NOMINAL, args["end_record"], save=None, cache=False)
+            if result[2] > 1e-6:
+                print("ERROR: export_budget with iBoost solar excess mode {} imported {} kWh for the house".format(mode, result[2]))
+                failed = True
+    finally:
+        for attr, value in saved.items():
+            setattr(my_predbat, attr, value)
+    return failed
+
+
 def run_export_budget_tests(my_predbat):
     """Run all export budget tests, returns True on failure"""
     print("**** Running export budget tests ****")
@@ -425,6 +589,7 @@ def run_export_budget_tests(my_predbat):
     failed |= test_update_pv_origin()
     failed |= test_replay()
     failed |= test_replay_skips_counter_glitch()
+    failed |= test_replay_measured_soc()
     from tests.test_kernel_parity import snapshot_scenario_state, restore_scenario_state
 
     state = snapshot_scenario_state(my_predbat)
@@ -434,6 +599,7 @@ def run_export_budget_tests(my_predbat):
         failed |= test_budget_fast_mode_step(my_predbat)
         failed |= test_budget_save_outputs(my_predbat)
         failed |= test_budget_exportable_output(my_predbat)
+        failed |= test_budget_iboost_excess(my_predbat)
         failed |= test_clip_budget_floor(my_predbat)
         # Config parsing and the seed hook mutate the args and the loaded history
         saved = {
@@ -452,12 +618,19 @@ def run_export_budget_tests(my_predbat):
                 "soc_kw",
                 "export_window_best",
                 "manual_export_times",
+                "export_limits_best",
+                "minutes_now",
+                "battery_loss_discharge",
+                "inverter_loss",
             )
         }
         try:
             failed |= test_config_parse(my_predbat)
             failed |= test_seed_hook(my_predbat)
+            failed |= test_soc_history_fetch(my_predbat)
+            failed |= test_seed_hook_measured_soc(my_predbat)
             failed |= test_publish_sensor(my_predbat)
+            failed |= test_measured_floor(my_predbat)
         finally:
             for attr, value in saved.items():
                 setattr(my_predbat, attr, value)

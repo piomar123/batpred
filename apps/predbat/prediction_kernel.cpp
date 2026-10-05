@@ -69,7 +69,8 @@
 // Parity 1016 (local fork): the current window starts from the already-metered net_seed_* totals.
 // Parity 1017 (local fork): rebased onto upstream parity 16; the car-gone import correction is netted.
 // Parity 1018 (local fork): optional export energy budget (export_budget_mode) caps forced battery export, mirroring export_budget.py.
-#define PK_PARITY_REVISION 1018
+// Parity 1019 (local fork): a capped export step recomputes the grid balance before the iBoost solar excess.
+#define PK_PARITY_REVISION 1019
 #define PK_MAX_CARS 8
 #define PK_RUN_EVERY 5 // const.py RUN_EVERY
 #define PK_EXPORT_MODE_TARGET 0 // const.py EXPORT_MODE_TARGET
@@ -1402,6 +1403,8 @@ static int32_t pk_run_one(const ContextStore *store, const PkScenario *s, PkResu
                 if (battery_export_ac > allowed) {
                     battery_draw -= (battery_export_ac - allowed) / inverter_loss;
                     battery_ac = battery_draw * inverter_loss;
+                    // The iBoost solar excess below must only see the export left after the cap
+                    diff = get_diff(battery_draw, pv_dc, pv_ac, load_yesterday, inverter_loss, inverter_loss_recp);
                 }
             }
             budget_house_frac = battery_ac > 0 ? house_from_battery_ac / battery_ac : 1.0;
