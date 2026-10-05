@@ -45,6 +45,24 @@ Stored energy is tracked as two parts that always sum to SoC: a **PV part** and 
 - **Cap:** during a forced export, battery export AC ≤ PV part (after the house draw) converted
   through the discharge and inverter losses.
 
+### `pv_origin_house_first` — the battery may only sell stored PV, and may always run the house
+
+Added 2026-10-05. As `pv_origin`, except which battery output counts as serving the house:
+
+- `pv_origin` counts PV as covering the load first, so only `load − PV` of the battery's output is
+  house use and anything more is export. A battery holding grid energy cannot run the house while PV
+  is exported.
+- `pv_origin_house_first` counts battery output up to the whole load as house use, from the grid
+  part first. Only output beyond the load is export, and it must come from the PV part.
+
+Why: `pv_origin` already allows importing for the house while stored PV waits for a better price
+(case A). Running the house from stored grid energy while PV is exported (case B) has the same
+flows with the timing swapped: in both, every grid kWh is used on site and every exported kWh is
+PV. A rule of "only PV energy may be sold" (e.g. a prosumer contract that forbids selling energy from
+other sources) allows both; `pv_origin` stays as the stricter reading. One helper,
+`export_budget_house_from_battery`, decides the house share for the engine, the history replay and
+the kernel (parity 1020).
+
 ### `pv_equivalent` — export may equal PV produced, up to the battery size
 
 A single bucket `B` (kWh), no origin tracking:
@@ -183,6 +201,23 @@ with a 7.1 kWh battery: real hourly PV and load, G12w import rates, export at ho
 | `pv_equivalent` | 2,577 zł | 515 zł | 159 kWh |
 | Unrestricted | 2,547 zł | 545 zł | 274 kWh |
 | *Actual, manual export slots* | *3,429 zł* | | |
+
+Re-run 2026-10-05 with `pv_origin_house_first` (hourly MILP with HiGHS, scripts in
+`home-assistant-raspberry4/predbat/eval/`; battery 7.1 kWh with a 12% reserve, 3.4 kW, Predbat's
+loss settings; two meter-counter glitch hours removed, which had added ~320 zł of phantom export to
+the actual cost, so absolute figures differ from the table above):
+
+| Rule | Cost | Saving vs no battery export | Battery export |
+|---|---|---|---|
+| No battery export | 3,165 zł | – | 0 |
+| `pv_origin` | 2,748 zł | 416 zł | 1,024 kWh |
+| `pv_origin_house_first` | 2,742 zł | 423 zł | 1,037 kWh |
+| `pv_equivalent` | 2,718 zł | 447 zł | 1,182 kWh |
+| Unrestricted | 2,696 zł | 469 zł | 1,397 kWh |
+| *Actual (meter, glitches removed)* | *3,804 zł* | | |
+
+Running the house from stored grid energy while PV is exported is worth ~6 zł/year here: it applies
+to ~53 kWh/year, in hours with sun, a good export price and grid energy in the battery.
 
 At this battery size and cycle cost the legal choice is worth ~40 zł/year; better planning is
 worth ~800 zł/year. Without a cycle cost, unrestricted arbitrage beats `pv_origin` by ~100 zł but
