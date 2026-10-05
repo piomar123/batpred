@@ -721,6 +721,7 @@ Each cycle Predbat replays the last 7 days of `pv_today`, `export_today`, `impor
 battery's `soc_percent` (or `soc_kw`) history, so conversion losses are not mistaken for PV charge;
 without that history it estimates the battery flow and logs a warning. It publishes `predbat.export_budget`
 (exportable kWh now, with `planned_battery_export_kwh` and `noncompliant_export_kwh` - export in the
-last 7 days the rule would not have allowed).
+last 7 days the rule would not have allowed). Its `results` attribute holds the budget over the
+best plan in the same format as `predbat.soc_kw_best`, so it can be charted next to the planned SoC.
 
 This is a planning aid, not legal advice. Check the rules that apply to you.

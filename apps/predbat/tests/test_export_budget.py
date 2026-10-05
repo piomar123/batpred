@@ -10,8 +10,9 @@
 """Tests for the export energy budget (export_budget_mode)"""
 
 import copy
+from datetime import timedelta
 
-from const import PV_SCENARIO_NOMINAL
+from const import PV_SCENARIO_NOMINAL, TIME_FORMAT
 from prediction import Prediction
 from utils import unpack_export_limit
 from tests.test_kernel_parity import reset_net_settlement_base
@@ -435,6 +436,8 @@ def test_publish_sensor(my_predbat):
     # Only the first window is manual; both are capped, so exactly one manual note is expected
     my_predbat.manual_export_times = [start]
     my_predbat.export_budget_capped_minutes = [start + 10, other + 5]
+    # Budget at the end of each 5 minute step of the best plan, keyed by minutes from now
+    my_predbat.predict_export_budget = {0: 1.8, 5: 1.5, 10: 1.5, 15: 1.5, 20: 3.0}
     logged = []
     saved_log = my_predbat.log
     my_predbat.log = lambda message, *args, **kwargs: logged.append(message)
@@ -453,6 +456,15 @@ def test_publish_sensor(my_predbat):
         if attributes.get(key) != value:
             print("ERROR: export_budget attribute {} = {} expected {}".format(key, attributes.get(key), value))
             failed = True
+
+    def stamp(minutes_from_now):
+        return (my_predbat.midnight_utc + timedelta(minutes=my_predbat.minutes_now + minutes_from_now)).strftime(TIME_FORMAT)
+
+    # Starts at the budget now; repeated values in the middle of a run are dropped, as for other forecast sensors
+    expected_results = {stamp(0): 2.0, stamp(5): 1.8, stamp(10): 1.5, stamp(20): 1.5, stamp(25): 3.0}
+    if attributes.get("results") != expected_results:
+        print("ERROR: export_budget results {} expected {}".format(attributes.get("results"), expected_results))
+        failed = True
     manual_notes = [message for message in logged if "capped manual export" in message]
     if len(manual_notes) != 1 or my_predbat.time_abs_str(start) not in manual_notes[0]:
         print("ERROR: export_budget manual export notes {} expected one for {}".format(manual_notes, my_predbat.time_abs_str(start)))

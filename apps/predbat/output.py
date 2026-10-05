@@ -2393,7 +2393,7 @@ class Output:
         return day_cost, carbon_g
 
     def publish_export_budget(self):
-        """Publish <prefix>.export_budget: battery energy the export energy budget lets Predbat export now"""
+        """Publish <prefix>.export_budget: battery energy the export energy budget lets Predbat export now, with the plan's forecast in results"""
         if not self.export_budget_mode:
             return
         mode_name = [name for name, value in EXPORT_BUDGET_MODE_NAMES.items() if value == self.export_budget_mode][0]
@@ -2417,6 +2417,11 @@ class Output:
             state = pv_part
             attributes["pv_part_kwh"] = dp2(pv_part)
             attributes["grid_part_kwh"] = dp2(self.soc_kw - pv_part)
+        # Forecast from the best plan: the budget now, then the budget at the end of each step
+        forecast = {(self.midnight_utc + timedelta(minutes=self.minutes_now)).strftime(TIME_FORMAT): dp2(state)}
+        for minute, value in self.predict_export_budget.items():
+            forecast[(self.midnight_utc + timedelta(minutes=self.minutes_now + minute + PREDICT_STEP)).strftime(TIME_FORMAT)] = dp2(value)
+        attributes["results"] = self.filtered_times(forecast)
         self.dashboard_item(self.prefix + ".export_budget", state=dp2(state), attributes=attributes)
         self.log(
             "Export energy budget ({}): {} kWh exportable now, planned battery export {} kWh, non-compliant export in the last {} days {} kWh".format(
