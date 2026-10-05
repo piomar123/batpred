@@ -35,7 +35,7 @@ from utils import (
     pack_export_limit,
     net_settlement_value,
 )
-from export_budget import EXPORT_BUDGET_OFF, EXPORT_BUDGET_PV_EQUIVALENT, export_budget_battery_export_allowed, export_budget_update
+from export_budget import EXPORT_BUDGET_OFF, EXPORT_BUDGET_PV_EQUIVALENT, export_budget_battery_export_allowed, export_budget_house_from_battery, export_budget_update
 from prediction_batch import PredictionBatch, prediction_cache_key
 from prediction_kernel import create_kernel_context, kernel_supported, run_prediction_kernel
 
@@ -1367,7 +1367,7 @@ class Prediction(PredictionBatch):
                 predict_export_budget_start[minute] = budget_pv_part if budget_mode != EXPORT_BUDGET_PV_EQUIVALENT else (budget_bucket / budget_stored_to_ac if budget_stored_to_ac > 0 else 0.0)
             if budget_mode and battery_draw > 0:
                 battery_ac = battery_draw * inverter_loss
-                house_from_battery_ac = min(battery_ac, max(load_yesterday - pv_ac, 0.0))
+                house_from_battery_ac = export_budget_house_from_battery(budget_mode, battery_ac, load_yesterday, pv_ac)
                 battery_export_ac = battery_ac - house_from_battery_ac
                 if budget_forced and battery_export_ac > 0:
                     allowed = export_budget_battery_export_allowed(budget_mode, budget_bucket, budget_pv_part, budget_grid_part, pv_now, max(pv_ac - load_yesterday, 0.0), house_from_battery_ac, budget_stored_to_ac)

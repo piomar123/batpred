@@ -698,13 +698,19 @@ where energy bought from the grid to be stored may not be resold without a licen
 battery exports within such a rule. Set in `apps.yaml`:
 
 ```yaml
-  export_budget_mode: pv_origin   # off (default) | pv_origin | pv_equivalent
+  export_budget_mode: pv_origin   # off (default) | pv_origin | pv_origin_house_first | pv_equivalent
   # export_budget_cap_kwh: 7.1    # pv_equivalent only, defaults to the battery size
 ```
 
-- **pv_origin** (recommended): Predbat tracks how much of the stored energy came from PV and how much
-  from the grid. Charging counts as PV up to the PV produced at the time, the rest as grid. Energy the
-  house (and car, iBoost) uses comes from the grid part first; only the PV part may be force exported.
+- **pv_origin**: Predbat tracks how much of the stored energy came from PV and how much from the
+  grid. Charging counts as PV up to the PV produced at the time, the rest as grid. Energy the house
+  (and car, iBoost) uses comes from the grid part first; only the PV part may be force exported. PV
+  counts as covering the house first, so while PV covers the house any battery output counts as
+  export. This is the strictest reading.
+- **pv_origin_house_first**: as `pv_origin`, but the battery may run the whole house from its grid
+  part while PV is exported. Every kWh that reaches the grid is still PV, sent directly or stored
+  first; grid energy is only ever used on site. Use this where the rule is "only PV energy may be
+  sold" and storing grid energy for your own use is allowed.
 - **pv_equivalent**: a bucket that PV production fills and every export (direct PV included) drains,
   capped at the battery size. The battery may force export while the bucket has energy. This can sell
   grid-charged energy when the bucket has credit, so it is the less strict reading.
@@ -717,7 +723,7 @@ the target of the export running now to at least the measured SoC minus the ener
 allows (rounded up to a whole percent).
 
 Each cycle Predbat replays the last 7 days of `pv_today`, `export_today`, `import_today` and
-`load_today` history to find where the budget stands. For `pv_origin` it also reads 7 days of the
+`load_today` history to find where the budget stands. For the `pv_origin` modes it also reads 7 days of the
 battery's `soc_percent` (or `soc_kw`) history, so conversion losses are not mistaken for PV charge;
 without that history it estimates the battery flow and logs a warning. It publishes `predbat.export_budget`
 (exportable kWh now, with `planned_battery_export_kwh` and `noncompliant_export_kwh` - export in the

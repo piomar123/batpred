@@ -40,7 +40,7 @@ from const import (
 from predbat_metrics import metrics
 from futurerate import FutureRate
 from axle import fetch_axle_sessions, load_axle_slot, fetch_axle_active
-from export_budget import EXPORT_BUDGET_OFF, EXPORT_BUDGET_PV_ORIGIN, EXPORT_BUDGET_MODE_NAMES, EXPORT_BUDGET_REPLAY_DAYS, parse_export_budget_mode, export_budget_replay
+from export_budget import EXPORT_BUDGET_OFF, EXPORT_BUDGET_ORIGIN_MODES, EXPORT_BUDGET_MODE_NAMES, EXPORT_BUDGET_REPLAY_DAYS, parse_export_budget_mode, export_budget_replay
 
 import copy
 
@@ -1407,7 +1407,7 @@ class Fetch:
             return
         cap = self.export_budget_cap_kwh if self.export_budget_cap_kwh > 0 else self.soc_max
         soc_history = {}
-        if self.export_budget_mode == EXPORT_BUDGET_PV_ORIGIN:
+        if self.export_budget_mode in EXPORT_BUDGET_ORIGIN_MODES:
             soc_history = self.fetch_export_budget_soc_history()
             if not soc_history:
                 self.log("Warn: Export energy budget has no battery SoC history - estimating the battery flow from pv/import/export/load, which counts conversion losses as PV charge")

@@ -70,7 +70,8 @@
 // Parity 1017 (local fork): rebased onto upstream parity 16; the car-gone import correction is netted.
 // Parity 1018 (local fork): optional export energy budget (export_budget_mode) caps forced battery export, mirroring export_budget.py.
 // Parity 1019 (local fork): a capped export step recomputes the grid balance before the iBoost solar excess.
-#define PK_PARITY_REVISION 1019
+// Parity 1020 (local fork): export_budget_mode pv_origin_house_first counts battery output up to the whole load as house use.
+#define PK_PARITY_REVISION 1020
 #define PK_MAX_CARS 8
 #define PK_RUN_EVERY 5 // const.py RUN_EVERY
 #define PK_EXPORT_MODE_TARGET 0 // const.py EXPORT_MODE_TARGET
@@ -104,6 +105,15 @@ inline double pk_net_settlement_value(double import_kwh, double import_cost, dou
 
 // Export energy budget - mirror of export_budget.py (export_budget_battery_export_allowed / export_budget_update)
 #define PK_EXPORT_BUDGET_PV_EQUIVALENT 2
+#define PK_EXPORT_BUDGET_PV_ORIGIN_HOUSE_FIRST 3
+
+inline double pk_export_budget_house_from_battery(int32_t mode, double battery_out, double load, double pv)
+{
+    if (mode == PK_EXPORT_BUDGET_PV_ORIGIN_HOUSE_FIRST) {
+        return std::min(battery_out, std::max(load, 0.0));
+    }
+    return std::min(battery_out, std::max(load - pv, 0.0));
+}
 
 inline double pk_export_budget_allowed(int32_t mode, double bucket, double pv_part, double grid_part, double pv_now, double pv_direct_export, double house_from_battery_ac, double stored_to_ac)
 {
@@ -336,7 +346,7 @@ struct PkContext {
     double net_seed_export_kwh;
     double net_seed_export_credit;
     double net_seed_applied;              // settled value already inside cost_today_sofar
-    int32_t export_budget_mode;           // 0 off, 1 pv_origin, 2 pv_equivalent
+    int32_t export_budget_mode;           // 0 off, 1 pv_origin, 2 pv_equivalent, 3 pv_origin_house_first
     double export_budget_cap;             // kWh, resolved (soc_max when not configured)
     double export_budget_seed_bucket;     // pv_equivalent bucket at minutes_now
     double export_budget_seed_pv_share;   // pv_origin share of the stored energy that is PV
@@ -1396,7 +1406,7 @@ static int32_t pk_run_one(const ContextStore *store, const PkScenario *s, PkResu
         double budget_house_frac = 1.0;
         if (budget_mode && battery_draw > 0) {
             double battery_ac = battery_draw * inverter_loss;
-            const double house_from_battery_ac = std::min(battery_ac, std::max(load_yesterday - pv_ac, 0.0));
+            const double house_from_battery_ac = pk_export_budget_house_from_battery(budget_mode, battery_ac, load_yesterday, pv_ac);
             const double battery_export_ac = battery_ac - house_from_battery_ac;
             if (budget_forced && battery_export_ac > 0) {
                 const double allowed = pk_export_budget_allowed(budget_mode, budget_bucket, budget_pv_part, budget_grid_part, pv_now, std::max(pv_ac - load_yesterday, 0.0), house_from_battery_ac, budget_stored_to_ac);

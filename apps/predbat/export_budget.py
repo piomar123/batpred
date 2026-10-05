@@ -12,7 +12,10 @@
 Limits battery-to-grid export to energy derived from the household's own PV:
 
 - pv_origin: stored energy is split into a PV part and a grid part. On-site load draws the grid part
-  first and only the PV part may be exported.
+  first and only the PV part may be exported. PV counts as covering the load first, so battery output
+  while PV covers the load is export.
+- pv_origin_house_first: as pv_origin, but battery output up to the whole load counts as the house's own
+  use, even while PV covers it and is exported. Only battery output beyond the load is export.
 - pv_equivalent: a bucket filled by PV production and drained by all export, capped (default the
   battery size); battery export is allowed while the bucket has energy.
 
@@ -25,7 +28,10 @@ import math
 EXPORT_BUDGET_OFF = 0
 EXPORT_BUDGET_PV_ORIGIN = 1
 EXPORT_BUDGET_PV_EQUIVALENT = 2
-EXPORT_BUDGET_MODE_NAMES = {"off": EXPORT_BUDGET_OFF, "pv_origin": EXPORT_BUDGET_PV_ORIGIN, "pv_equivalent": EXPORT_BUDGET_PV_EQUIVALENT}
+EXPORT_BUDGET_PV_ORIGIN_HOUSE_FIRST = 3
+EXPORT_BUDGET_MODE_NAMES = {"off": EXPORT_BUDGET_OFF, "pv_origin": EXPORT_BUDGET_PV_ORIGIN, "pv_equivalent": EXPORT_BUDGET_PV_EQUIVALENT, "pv_origin_house_first": EXPORT_BUDGET_PV_ORIGIN_HOUSE_FIRST}
+# Modes that split the stored energy into a PV part and a grid part
+EXPORT_BUDGET_ORIGIN_MODES = (EXPORT_BUDGET_PV_ORIGIN, EXPORT_BUDGET_PV_ORIGIN_HOUSE_FIRST)
 EXPORT_BUDGET_REPLAY_DAYS = 7
 # A 5 minute meter delta above this (240 kW) is a counter glitch, not energy
 EXPORT_BUDGET_MAX_STEP_KWH = 20.0
@@ -38,6 +44,17 @@ def parse_export_budget_mode(value):
     if not isinstance(value, str):
         return None
     return EXPORT_BUDGET_MODE_NAMES.get(value.strip().lower())
+
+
+def export_budget_house_from_battery(mode, battery_out, load, pv):
+    """Battery output (AC) that counts as serving on-site load rather than as export.
+
+    pv_origin and pv_equivalent count PV as covering the load first, so only what PV leaves uncovered;
+    pv_origin_house_first counts the whole load, so stored grid energy may run the house while PV is exported.
+    """
+    if mode == EXPORT_BUDGET_PV_ORIGIN_HOUSE_FIRST:
+        return min(battery_out, max(load, 0.0))
+    return min(battery_out, max(load - pv, 0.0))
 
 
 def export_budget_battery_export_allowed(mode, bucket, pv_part, grid_part, pv_now, pv_direct_export, house_from_battery_ac, stored_to_ac):
@@ -129,7 +146,7 @@ def export_budget_replay(mode, pv_today, export_today, import_today, load_minute
     """
     series = [pv_today, export_today]
     use_soc = False
-    if mode == EXPORT_BUDGET_PV_ORIGIN:
+    if mode in EXPORT_BUDGET_ORIGIN_MODES:
         series += [import_today, load_minutes]
         use_soc = bool(soc_history)
         if use_soc:
@@ -168,7 +185,7 @@ def export_budget_replay(mode, pv_today, export_today, import_today, load_minute
                 grid_part += flow - pv_in
             elif flow < 0:
                 out = -flow
-                house = min(out, max(load - pv, 0.0))
+                house = export_budget_house_from_battery(mode, out, load, pv)
                 to_grid = out - house
                 unexplained = 0.0
                 if use_soc:
