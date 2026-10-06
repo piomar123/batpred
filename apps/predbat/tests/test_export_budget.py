@@ -10,7 +10,6 @@
 """Tests for the export energy budget (export_budget_mode)"""
 
 import copy
-import itertools
 from datetime import timedelta
 
 from const import PV_SCENARIO_NOMINAL, TIME_FORMAT
@@ -22,7 +21,6 @@ from export_budget import (
     EXPORT_BUDGET_OFF,
     EXPORT_BUDGET_PV_ORIGIN,
     EXPORT_BUDGET_PV_EQUIVALENT,
-    EXPORT_BUDGET_PV_ORIGIN_HOUSE_FIRST,
     parse_export_budget_mode,
     export_budget_battery_export_allowed,
     export_budget_house_from_battery,
@@ -64,7 +62,7 @@ def test_parse_mode():
     failed = check(failed, parse_export_budget_mode("off") == EXPORT_BUDGET_OFF, "off")
     failed = check(failed, parse_export_budget_mode(" PV_Origin ") == EXPORT_BUDGET_PV_ORIGIN, "pv_origin, case/space insensitive")
     failed = check(failed, parse_export_budget_mode("pv_equivalent") == EXPORT_BUDGET_PV_EQUIVALENT, "pv_equivalent")
-    failed = check(failed, parse_export_budget_mode("pv_origin_house_first") == EXPORT_BUDGET_PV_ORIGIN_HOUSE_FIRST, "pv_origin_house_first")
+    failed = check(failed, parse_export_budget_mode("pv_origin_house_first") is None, "removed pv_origin_house_first -> None")
     failed = check(failed, parse_export_budget_mode("surplus_only") is None, "unknown -> None")
     failed = check(failed, parse_export_budget_mode(3) is None, "number -> None")
     return failed
@@ -84,16 +82,16 @@ def test_allowed():
 
 
 def test_house_from_battery():
-    """Battery output that counts as serving on-site load: pv_origin only what PV leaves uncovered, house first all of it"""
+    """Battery output that counts as serving on-site load: pv_origin all of it up to the load, pv_equivalent only what PV leaves uncovered"""
     failed = False
-    # PV 1.0 covers the 0.5 load: pv_origin counts none of the battery's 0.8 as house, house first counts 0.5
-    failed = check(failed, close(export_budget_house_from_battery(EXPORT_BUDGET_PV_ORIGIN, 0.8, 0.5, 1.0), 0.0), "pv_origin PV covers load")
-    failed = check(failed, close(export_budget_house_from_battery(EXPORT_BUDGET_PV_ORIGIN_HOUSE_FIRST, 0.8, 0.5, 1.0), 0.5), "house first PV covers load")
-    # PV 0.2 of a 0.5 load: pv_origin 0.3, house first 0.5
-    failed = check(failed, close(export_budget_house_from_battery(EXPORT_BUDGET_PV_ORIGIN, 0.8, 0.5, 0.2), 0.3), "pv_origin part load")
-    failed = check(failed, close(export_budget_house_from_battery(EXPORT_BUDGET_PV_ORIGIN_HOUSE_FIRST, 0.8, 0.5, 0.2), 0.5), "house first part load")
+    # PV 1.0 covers the 0.5 load: pv_origin counts 0.5 of the battery's 0.8 as house, pv_equivalent none
+    failed = check(failed, close(export_budget_house_from_battery(EXPORT_BUDGET_PV_ORIGIN, 0.8, 0.5, 1.0), 0.5), "pv_origin PV covers load")
+    failed = check(failed, close(export_budget_house_from_battery(EXPORT_BUDGET_PV_EQUIVALENT, 0.8, 0.5, 1.0), 0.0), "pv_equivalent PV covers load")
+    # PV 0.2 of a 0.5 load: pv_origin 0.5, pv_equivalent 0.3
+    failed = check(failed, close(export_budget_house_from_battery(EXPORT_BUDGET_PV_ORIGIN, 0.8, 0.5, 0.2), 0.5), "pv_origin part load")
+    failed = check(failed, close(export_budget_house_from_battery(EXPORT_BUDGET_PV_EQUIVALENT, 0.8, 0.5, 0.2), 0.3), "pv_equivalent part load")
     # Never more than the battery delivers
-    failed = check(failed, close(export_budget_house_from_battery(EXPORT_BUDGET_PV_ORIGIN_HOUSE_FIRST, 0.3, 0.5, 0.0), 0.3), "house first capped by battery")
+    failed = check(failed, close(export_budget_house_from_battery(EXPORT_BUDGET_PV_ORIGIN, 0.3, 0.5, 0.0), 0.3), "pv_origin capped by battery")
     return failed
 
 
@@ -147,13 +145,10 @@ def test_replay():
     seed, noncompliant, steps = export_budget_replay(EXPORT_BUDGET_PV_EQUIVALENT, cumulative([0.5, 0.0]), cumulative([0.0, 1.0]), cumulative([0.0, 0.0]), cumulative([0.0, 0.0]), 10.0, 10.0)
     failed = check(failed, close(noncompliant, 0.5) and close(seed[0], 0.0), "pv_equivalent non-compliant {} {}".format(seed, noncompliant))
     # Grid charge 2 kWh, then a sunny step where the battery covers the 0.5 kWh load and all 1 kWh of PV is exported:
-    # pv_origin counts the battery output as exported grid energy, house first as the house's own use
+    # pv_origin counts the battery output as the house's own use, not as exported grid energy
     history = (cumulative([0.0, 0.0, 1.0]), cumulative([0.0, 0.0, 1.0]), cumulative([1.0, 1.0, 0.0]), cumulative([0.0, 0.0, 0.5]), 20.0, 20.0)
-    soc_history = cumulative([1.0, 1.0, -0.5])
-    _, noncompliant, _ = export_budget_replay(EXPORT_BUDGET_PV_ORIGIN, *history, soc_history=soc_history)
-    failed = check(failed, close(noncompliant, 0.5), "pv_origin battery covers load while PV exports {}".format(noncompliant))
-    seed, noncompliant, _ = export_budget_replay(EXPORT_BUDGET_PV_ORIGIN_HOUSE_FIRST, *history, soc_history=soc_history)
-    failed = check(failed, close(noncompliant, 0.0) and close(seed[1], 0.0), "house first battery covers load while PV exports {} {}".format(seed, noncompliant))
+    seed, noncompliant, _ = export_budget_replay(EXPORT_BUDGET_PV_ORIGIN, *history, soc_history=cumulative([1.0, 1.0, -0.5]))
+    failed = check(failed, close(noncompliant, 0.0) and close(seed[1], 0.0), "pv_origin battery covers load while PV exports {} {}".format(seed, noncompliant))
     # No history at all
     seed, noncompliant, steps = export_budget_replay(EXPORT_BUDGET_PV_ORIGIN, {}, {}, {}, {}, 10.0, 10.0)
     failed = check(failed, seed is None and steps == 0, "no history")
@@ -205,21 +200,20 @@ def test_replay_skips_counter_glitch():
 # export windows (start, end), end_record, and the expected (export_kwh, final_soc) per mode.
 BUDGET_CASES = [
     # Grid-charged night then an evening export: pv_origin may only sell the 1 kWh PV part, pv_equivalent the 3 kWh bucket
-    {"name": "origin_night_charge", "soc": 2.0, "seed": (3.0, 0.5), "pv": [], "load": 0.0, "charge": [(0, 120, 10.0)], "export": [(180, 240)], "end": 240, "expect": {0: (6.0, 4.0), 1: (1.0, 9.0), 2: (3.0, 7.0), 3: (1.0, 9.0)}},
+    {"name": "origin_night_charge", "soc": 2.0, "seed": (3.0, 0.5), "pv": [], "load": 0.0, "charge": [(0, 120, 10.0)], "export": [(180, 240)], "end": 240, "expect": {0: (6.0, 4.0), 1: (1.0, 9.0), 2: (3.0, 7.0)}},
     # Export with house load: house takes the grid part first, export stops when the PV part is gone, battery keeps covering the house
-    {"name": "origin_house_cover", "soc": 10.0, "seed": (1.5, 0.2), "pv": [], "load": 1.0, "charge": [], "export": [(0, 60)], "end": 60, "expect": {0: (5.0, 4.0), 1: (2.0, 7.0), 2: (1.5, 7.5), 3: (2.0, 7.0)}},
+    {"name": "origin_house_cover", "soc": 10.0, "seed": (1.5, 0.2), "pv": [], "load": 1.0, "charge": [], "export": [(0, 60)], "end": 60, "expect": {0: (5.0, 4.0), 1: (2.0, 7.0), 2: (1.5, 7.5)}},
     # Same with the starting SoC overridden (compare.py start_soc): the PV share applies to the new SoC
-    {"name": "origin_house_soc_override", "soc": 5.0, "seed": (1.5, 0.2), "pv": [], "load": 1.0, "charge": [], "export": [(0, 60)], "end": 60, "expect": {0: (25.0 / 6.0, 0.0), 1: (1.0, 3.0), 2: (1.5, 2.5), 3: (1.0, 3.0)}},
+    {"name": "origin_house_soc_override", "soc": 5.0, "seed": (1.5, 0.2), "pv": [], "load": 1.0, "charge": [], "export": [(0, 60)], "end": 60, "expect": {0: (25.0 / 6.0, 0.0), 1: (1.0, 3.0), 2: (1.5, 2.5)}},
     # PV during a forced export: PV is exported, the empty budget stops the battery adding to it
-    {"name": "equivalent_pv_during_export", "soc": 10.0, "seed": (0.0, 0.0), "pv": [(0, 60, 1.2)], "load": 0.0, "charge": [], "export": [(0, 60)], "end": 60, "expect": {0: (7.2, 4.0), 1: (1.2, 10.0), 2: (1.2, 10.0), 3: (1.2, 10.0)}},
+    {"name": "equivalent_pv_during_export", "soc": 10.0, "seed": (0.0, 0.0), "pv": [(0, 60, 1.2)], "load": 0.0, "charge": [], "export": [(0, 60)], "end": 60, "expect": {0: (7.2, 4.0), 1: (1.2, 10.0), 2: (1.2, 10.0)}},
     # Grid charge window with sun: charge counts as PV up to the step's PV (0.2 of every 0.5), then export
-    {"name": "origin_sunny_charge", "soc": 0.0, "seed": (0.0, 0.0), "pv": [(0, 60, 2.4)], "load": 0.0, "charge": [(0, 60, 10.0)], "export": [(60, 120)], "end": 120, "expect": {0: (6.0, 0.0), 1: (2.4, 3.6), 2: (2.4, 3.6), 3: (2.4, 3.6)}},
-    # Forced export in the sun (PV 2.4 kW, load 1.2 kW) from an all-grid battery: pv_origin counts PV as covering the load, so
-    # any battery output is export and stays at 0; house first lets the battery cover the load while all the PV is exported
-    {"name": "house_first_all_grid", "soc": 10.0, "seed": (0.0, 0.0), "pv": [(0, 60, 2.4)], "load": 1.2, "charge": [], "export": [(0, 60)], "end": 60, "expect": {0: (7.2, 4.0), 1: (1.2, 10.0), 2: (2.4, 8.8), 3: (2.4, 8.8)}},
-    # Same with 1 kWh of PV stored: both origin modes export it; house first also covers the load from the grid part,
-    # so all 2.4 kWh of PV goes out with it
-    {"name": "house_first_pv_part", "soc": 10.0, "seed": (0.0, 0.1), "pv": [(0, 60, 2.4)], "load": 1.2, "charge": [], "export": [(0, 60)], "end": 60, "expect": {0: (7.2, 4.0), 1: (2.2, 9.0), 2: (2.4, 8.8), 3: (3.4, 7.8)}},
+    {"name": "origin_sunny_charge", "soc": 0.0, "seed": (0.0, 0.0), "pv": [(0, 60, 2.4)], "load": 0.0, "charge": [(0, 60, 10.0)], "export": [(60, 120)], "end": 120, "expect": {0: (6.0, 0.0), 1: (2.4, 3.6), 2: (2.4, 3.6)}},
+    # Forced export in the sun (PV 2.4 kW, load 1.2 kW) from an all-grid battery: pv_origin lets the battery cover the load
+    # while all the PV is exported, but exports nothing from the battery
+    {"name": "origin_sunny_export_all_grid", "soc": 10.0, "seed": (0.0, 0.0), "pv": [(0, 60, 2.4)], "load": 1.2, "charge": [], "export": [(0, 60)], "end": 60, "expect": {0: (7.2, 4.0), 1: (2.4, 8.8), 2: (2.4, 8.8)}},
+    # Same with 1 kWh of PV stored: the grid part covers the load, so all 2.4 kWh of PV goes out with the 1 kWh
+    {"name": "origin_sunny_export_pv_part", "soc": 10.0, "seed": (0.0, 0.1), "pv": [(0, 60, 2.4)], "load": 1.2, "charge": [], "export": [(0, 60)], "end": 60, "expect": {0: (7.2, 4.0), 1: (3.4, 7.8), 2: (2.4, 8.8)}},
 ]
 
 
@@ -352,7 +346,7 @@ def test_budget_save_outputs(my_predbat):
 def test_config_parse(my_predbat):
     """apps.yaml parsing: valid modes, invalid mode -> off with Warn, invalid cap -> default"""
     failed = False
-    for value, expect_mode in (("pv_origin", 1), ("pv_equivalent", 2), ("pv_origin_house_first", 3), ("off", 0), ("bogus", 0)):
+    for value, expect_mode in (("pv_origin", 1), ("pv_equivalent", 2), ("off", 0), ("bogus", 0)):
         my_predbat.args["export_budget_mode"] = value
         my_predbat.args["export_budget_cap_kwh"] = "abc" if value == "bogus" else 5.0
         my_predbat.fetch_config_options()
@@ -435,9 +429,9 @@ def test_seed_hook_measured_soc(my_predbat):
     my_predbat.load_minutes = cumulative([0.0] * 18)
     my_predbat.soc_max = 10.0
     my_predbat.export_budget_cap_kwh = 0.0
+    my_predbat.export_budget_mode = 1
     soc = cumulative([5.0 / 6] * 6 + [0.0] * 12)
-    for mode, (history, expect_pv) in itertools.product((1, 3), ((soc, False), ({}, True))):
-        my_predbat.export_budget_mode = mode
+    for history, expect_pv in ((soc, False), ({}, True)):
         my_predbat.fetch_export_budget_soc_history = lambda history=history: history
         try:
             my_predbat.update_export_budget_seed()
@@ -445,7 +439,7 @@ def test_seed_hook_measured_soc(my_predbat):
             del my_predbat.fetch_export_budget_soc_history
         share = my_predbat.export_budget_seed[1] if my_predbat.export_budget_seed else None
         if share is None or (share > 0.01) != expect_pv:
-            print("ERROR: export_budget seed hook mode {} with SoC history {} gave share {}".format(mode, bool(history), share))
+            print("ERROR: export_budget seed hook with SoC history {} gave share {}".format(bool(history), share))
             failed = True
     my_predbat.export_budget_mode = 0
     return failed

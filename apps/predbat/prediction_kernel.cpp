@@ -71,7 +71,8 @@
 // Parity 1018 (local fork): optional export energy budget (export_budget_mode) caps forced battery export, mirroring export_budget.py.
 // Parity 1019 (local fork): a capped export step recomputes the grid balance before the iBoost solar excess.
 // Parity 1020 (local fork): export_budget_mode pv_origin_house_first counts battery output up to the whole load as house use.
-#define PK_PARITY_REVISION 1020
+// Parity 1030 (local fork): pv_origin takes the pv_origin_house_first rule and pv_origin_house_first is removed.
+#define PK_PARITY_REVISION 1030
 #define PK_MAX_CARS 8
 #define PK_RUN_EVERY 5 // const.py RUN_EVERY
 #define PK_EXPORT_MODE_TARGET 0 // const.py EXPORT_MODE_TARGET
@@ -104,12 +105,12 @@ inline double pk_net_settlement_value(double import_kwh, double import_cost, dou
 }
 
 // Export energy budget - mirror of export_budget.py (export_budget_battery_export_allowed / export_budget_update)
+#define PK_EXPORT_BUDGET_PV_ORIGIN 1
 #define PK_EXPORT_BUDGET_PV_EQUIVALENT 2
-#define PK_EXPORT_BUDGET_PV_ORIGIN_HOUSE_FIRST 3
 
 inline double pk_export_budget_house_from_battery(int32_t mode, double battery_out, double load, double pv)
 {
-    if (mode == PK_EXPORT_BUDGET_PV_ORIGIN_HOUSE_FIRST) {
+    if (mode == PK_EXPORT_BUDGET_PV_ORIGIN) {
         return std::min(battery_out, std::max(load, 0.0));
     }
     return std::min(battery_out, std::max(load - pv, 0.0));
@@ -346,7 +347,7 @@ struct PkContext {
     double net_seed_export_kwh;
     double net_seed_export_credit;
     double net_seed_applied;              // settled value already inside cost_today_sofar
-    int32_t export_budget_mode;           // 0 off, 1 pv_origin, 2 pv_equivalent, 3 pv_origin_house_first
+    int32_t export_budget_mode;           // 0 off, 1 pv_origin, 2 pv_equivalent
     double export_budget_cap;             // kWh, resolved (soc_max when not configured)
     double export_budget_seed_bucket;     // pv_equivalent bucket at minutes_now
     double export_budget_seed_pv_share;   // pv_origin share of the stored energy that is PV

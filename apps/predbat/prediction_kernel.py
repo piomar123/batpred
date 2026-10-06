@@ -32,9 +32,9 @@ from const import PREDICT_STEP, PREDBAT_MAX_CARS, EXPORT_MODE_TARGET, FULL_EXPOR
 from utils import get_curve_value, find_battery_temperature_cap, in_car_slot, in_iboost_slot, export_limit_from_stored
 
 # Expected ABI/parity revisions of the shared library (see prediction_kernel.cpp)
-# Local fork numbering (ABI 1010 / parity 1020): net settlement windows and the export energy budget, see prediction_kernel.cpp
+# Local fork numbering (ABI 1010 / parity 1030): net settlement windows and the export energy budget, see prediction_kernel.cpp
 KERNEL_ABI_VERSION = 1010
-KERNEL_PARITY_REVISION = 1020
+KERNEL_PARITY_REVISION = 1030
 
 # Maximum number of cars supported by the kernel (PK_MAX_CARS in prediction_kernel.cpp)
 KERNEL_MAX_CARS = PREDBAT_MAX_CARS

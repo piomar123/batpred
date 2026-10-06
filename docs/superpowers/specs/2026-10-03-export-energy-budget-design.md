@@ -40,28 +40,28 @@ Stored energy is tracked as two parts that always sum to SoC: a **PV part** and 
 - **Charge:** counts as PV up to the PV produced in that step, the remainder is grid. (In ECO mode
   the battery only charges from PV surplus, so this only matters in grid-charge windows with sun.
   It deliberately allocates PV to the battery first and grid to the house.)
-- **Discharge:** energy covering on-site load (house, car, iBoost) is taken from the grid part
-  first, then the PV part. Energy exported is taken from the PV part only.
+- **Discharge:** battery output up to the whole on-site load (house, car, iBoost) counts as house
+  use, even while PV covers the load and is exported, and is taken from the grid part first, then
+  the PV part. Only output beyond the load is export, taken from the PV part only.
 - **Cap:** during a forced export, battery export AC ≤ PV part (after the house draw) converted
   through the discharge and inverter losses.
 
-### `pv_origin_house_first` — the battery may only sell stored PV, and may always run the house
+### Which battery output counts as house use (changed 2026-10-06)
 
-Added 2026-10-05. As `pv_origin`, except which battery output counts as serving the house:
+Until 2026-10-05 `pv_origin` counted PV as covering the load first: only `load − PV` of the
+battery's output was house use and anything more was export. A battery holding grid energy could
+not run the house while PV was exported (case B). Yet the same rule allowed importing for the house
+while stored PV waited for a better price (case A). Both cases have the same flows with the timing
+swapped: every grid kWh is used on site and every exported kWh is PV. A rule of "only PV energy may
+be sold" (e.g. a prosumer contract that forbids selling energy from other sources) allows both, and
+the asymmetry was hard to explain.
 
-- `pv_origin` counts PV as covering the load first, so only `load − PV` of the battery's output is
-  house use and anything more is export. A battery holding grid energy cannot run the house while PV
-  is exported.
-- `pv_origin_house_first` counts battery output up to the whole load as house use, from the grid
-  part first. Only output beyond the load is export, and it must come from the PV part.
-
-Why: `pv_origin` already allows importing for the house while stored PV waits for a better price
-(case A). Running the house from stored grid energy while PV is exported (case B) has the same
-flows with the timing swapped: in both, every grid kWh is used on site and every exported kWh is
-PV. A rule of "only PV energy may be sold" (e.g. a prosumer contract that forbids selling energy from
-other sources) allows both; `pv_origin` stays as the stricter reading. One helper,
-`export_budget_house_from_battery`, decides the house share for the engine, the history replay and
-the kernel (parity 1020).
+`pv_origin` now counts battery output up to the whole load as house use, from the grid part first.
+The stricter variant was briefly a separate mode (`pv_origin_house_first` was the new rule's name
+for a day) and was then dropped: no known rule requires it and it was worth ~6 zł/year less. One
+helper, `export_budget_house_from_battery`, decides the house share for the engine, the history
+replay and the kernel (parity 1030). `pv_equivalent` keeps counting PV as covering the load first;
+it only limits total export, so the split does not change what it allows.
 
 ### `pv_equivalent` — export may equal PV produced, up to the battery size
 
@@ -202,7 +202,7 @@ with a 7.1 kWh battery: real hourly PV and load, G12w import rates, export at ho
 | Unrestricted | 2,547 zł | 545 zł | 274 kWh |
 | *Actual, manual export slots* | *3,429 zł* | | |
 
-Re-run 2026-10-05 with `pv_origin_house_first` (hourly MILP with HiGHS, scripts in
+Re-run 2026-10-05 for the house-use change (hourly MILP with HiGHS, scripts in
 `home-assistant-raspberry4/predbat/eval/`; battery 7.1 kWh with a 12% reserve, 3.4 kW, Predbat's
 loss settings; two meter-counter glitch hours removed, which had added ~320 zł of phantom export to
 the actual cost, so absolute figures differ from the table above):
@@ -210,8 +210,8 @@ the actual cost, so absolute figures differ from the table above):
 | Rule | Cost | Saving vs no battery export | Battery export |
 |---|---|---|---|
 | No battery export | 3,165 zł | – | 0 |
-| `pv_origin` | 2,748 zł | 416 zł | 1,024 kWh |
-| `pv_origin_house_first` | 2,742 zł | 423 zł | 1,037 kWh |
+| `pv_origin`, PV covers the load first (before 2026-10-06) | 2,748 zł | 416 zł | 1,024 kWh |
+| `pv_origin`, battery may run the house (current) | 2,742 zł | 423 zł | 1,037 kWh |
 | `pv_equivalent` | 2,718 zł | 447 zł | 1,182 kWh |
 | Unrestricted | 2,696 zł | 469 zł | 1,397 kWh |
 | *Actual (meter, glitches removed)* | *3,804 zł* | | |

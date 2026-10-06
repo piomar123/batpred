@@ -1134,7 +1134,7 @@ def run_export_budget_parity_tests(my_predbat):
                 "iboost_today": 0.0,
             },
         }
-        for case, mode, net_window, variant in itertools.product(BUDGET_CASES, (0, 1, 2, 3), (0, 60), variants):
+        for case, mode, net_window, variant in itertools.product(BUDGET_CASES, (0, 1, 2), (0, 60), variants):
             args = setup_budget_case(my_predbat, case)
             for attr, value in variants[variant].items():
                 setattr(my_predbat, attr, value)
@@ -1353,7 +1353,7 @@ def run_random_sweep_tests(my_predbat, count=150):
 
         # The same configuration with an export budget. Own generator, so every scenario above is unchanged.
         rng_budget = random.Random(seed + 3000000)
-        my_predbat.export_budget_mode = rng_budget.choice([1, 2, 3])
+        my_predbat.export_budget_mode = rng_budget.choice([1, 2])
         my_predbat.export_budget_cap_kwh = rng_budget.choice([0.0, round(rng_budget.uniform(0.5, my_predbat.soc_max), 2)])
         my_predbat.export_budget_seed = rng_budget.choice([None, (round(rng_budget.uniform(0, my_predbat.soc_max), 3), round(rng_budget.uniform(0, 1), 3))])
         my_predbat.metric_net_settlement_window_minutes = rng_budget.choice([0, 0, 60])
