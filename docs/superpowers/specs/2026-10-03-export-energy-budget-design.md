@@ -223,6 +223,13 @@ At this battery size and cycle cost the legal choice is worth ~40 zł/year; bett
 worth ~800 zł/year. Without a cycle cost, unrestricted arbitrage beats `pv_origin` by ~100 zł but
 exports 825 kWh of grid energy, more than its wear at 7 gr/kWh.
 
+The yearly figure hides a trend (re-checked 2026-10-06, `weekly_gap.py`). The rule's 46 zł/year cost
+against unrestricted arbitrage was ~1 zł/week for most of the year and 2-8 zł/week from late August
+2026, when evening RCE peaks rose (break-even ~0.86 zł/kWh was beaten 1-3 h/day for most of the
+year, 6.5-11.5 h/day from August). The week to 2026-10-06 on the Pi cost 6.5 zł (perfect foresight,
+63 kWh of grid energy the unrestricted plan would have sold at ~0.10 zł/kWh net of losses and
+wear). If those spreads persist, the rule costs ~200-350 zł/year rather than ~50.
+
 ## Kernel and deployment
 
 - `PkContext` gains the mode, cap and seed fields at the end; kernel ABI and parity revision
