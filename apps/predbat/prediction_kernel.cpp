@@ -68,7 +68,8 @@
 // ABI 14: the car cancel branch's ABI 13 merged with main's ABI 12 - the cancel table and the PK_CURVE_WIDTH curve rows.
 // ABI 15: inverter_reserve_full_only_above_80 follows inverter_support_feedin_first in PkContext (#6423).
 // ABI 16: site_import_limit follows pv_ac_limit in PkContext (#5490).
-#define PK_ABI_VERSION 16
+// ABI 17: PkContext::export_hold_freeze, appended.
+#define PK_ABI_VERSION 17
 #define PK_CURVE_WIDTH 103 // a rate grid curve row: 101 SoC percents, the rated rate, then the absolute temperature cap
 // Parity 14: the explicit (mode, target, power) fields replace the packed double throughout the hot
 // loop (see the ABI 6 note); the floor a target exports to now reads the target field, matching
@@ -97,7 +98,9 @@
 // Parity 26: a battery charge is clamped so the site's grid import stays within site_import_limit (#5490).
 // Parity 27: on a hybrid that clamp moves no more PV to the AC side than the inverter passes (#5490).
 // Parity 28: the site import limit caps the charge window's charge rate instead of clamping every battery charge (#5490).
-#define PK_PARITY_REVISION 28
+// Parity 29: with export_hold_freeze, a target export window that is not force exporting (at/below its
+// target) is modelled as Freeze Export - no charging - instead of Demand.
+#define PK_PARITY_REVISION 29
 #define PK_MAX_CARS 8
 #define PK_CANCEL_MAX_SLOTS 64 // Must equal car_cancel.py CAR_CANCEL_MAX_SLOTS (it sizes PkContext's cancel arrays), so a change to either needs an ABI bump - the cancelled set is a 64-bit mask
 #define PK_RUN_EVERY 5 // const.py RUN_EVERY
@@ -407,6 +410,7 @@ struct PkContext {
     int32_t iboost_on_export;
     int32_t has_rate_gas;
     int32_t has_iboost_plan;
+    int32_t export_hold_freeze; // a target export window at/below its target holds as Freeze Export
 };
 
 // Per-scenario inputs; field order MUST match the ctypes Structure in prediction_kernel.py.
@@ -1543,7 +1547,8 @@ static int32_t pk_run_one(const ContextStore *store, const PkScenario *s, PkResu
             // charge rate to 0 (or pauses charging) and otherwise leaves the inverter in
             // Demand/ECO mode, never touching the discharge rate. So it shares this flow with the
             // charge rate zeroed rather than being modelled by a parallel branch - see #4676.
-            const bool freeze_export = c->set_export_freeze && export_window_active && !pk_export_is_idle(export_mode_now) && (pk_export_is_freeze(export_mode_now) || c->set_export_freeze_only);
+            const bool freeze_export = c->set_export_freeze && export_window_active && !pk_export_is_idle(export_mode_now) &&
+                                       (pk_export_is_freeze(export_mode_now) || c->set_export_freeze_only || (c->export_hold_freeze && export_mode_now == PK_EXPORT_MODE_TARGET));
 
             pv_ac = pv_now * inverter_loss_ac;
             pv_dc = 0;
