@@ -1068,7 +1068,10 @@ Whatever part of it reaches the grid is taken off the budget, so later forced ex
 **switch.predbat_set_export_freeze** if that matters for your scheme.
 Because the inverter exports at full power down to a window's target SoC, every cycle Predbat raises
 the target of the export running now to at least the measured SoC minus the energy the budget still
-allows (rounded up to a whole percent).
+allows (rounded up to a whole percent). The battery covering the house doesn't spend the budget, so
+that floor falls as the house draws the battery down: the plan's target is the lowest floor any step
+of the window reaches, and the export steps down to it over several cycles, each one within the budget
+measured at the time.
 
 Each cycle Predbat replays up to the last 7 days of `pv_today`, `export_today` and `import_today` history and
 the house load history it uses for load prediction (from `load_today`, after Predbat's own corrections) to
