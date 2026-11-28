@@ -64,6 +64,20 @@ def export_budget_house_from_battery(mode, battery_out, load, pv):
     return min(battery_out, max(load - pv, 0.0))
 
 
+def export_budget_house_credit(mode, load_kw, pv_kw, minutes, stored_to_ac):
+    """Stored kWh the battery is expected to spend on the house over the next `minutes` (export_budget_house_credit).
+
+    Serving the house doesn't spend the export budget, but the measured floor counts every kWh the SoC drops,
+    so without this credit a cycle stops exporting as soon as the house has drawn the battery down by the
+    budget. The house share follows the mode's rule (export_budget_house_from_battery), at the load expected
+    now, converted from AC at the meter to stored energy.
+    """
+    if minutes <= 0 or stored_to_ac <= 0:
+        return 0.0
+    house_kw = export_budget_house_from_battery(mode, float("inf"), max(load_kw, 0.0), max(pv_kw, 0.0))
+    return house_kw * minutes / 60.0 / stored_to_ac
+
+
 def export_budget_battery_export_allowed(mode, bucket, pv_part, grid_part, pv_now, pv_direct_export, house_from_battery_ac, stored_to_ac):
     """AC energy the battery may export to the grid in one forced export step.
 

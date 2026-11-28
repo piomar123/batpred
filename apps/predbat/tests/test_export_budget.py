@@ -476,6 +476,17 @@ def test_config_parse(my_predbat):
             failed = True
     my_predbat.args.pop("export_budget_mode", None)
     my_predbat.args.pop("export_budget_cap_kwh", None)
+    # export_budget_house_credit: off unless set
+    for value, expect in ((None, False), (True, True), (False, False)):
+        if value is None:
+            my_predbat.args.pop("export_budget_house_credit", None)
+        else:
+            my_predbat.args["export_budget_house_credit"] = value
+        my_predbat.fetch_config_options()
+        if my_predbat.export_budget_house_credit is not expect:
+            print("ERROR: export_budget_house_credit {} parsed as {} expected {}".format(value, my_predbat.export_budget_house_credit, expect))
+            failed = True
+    my_predbat.args.pop("export_budget_house_credit", None)
     # `export_budget_mode: off` unquoted is YAML false: it means off and must pass apps.yaml validation
     my_predbat.args["export_budget_mode"] = False
     saved_arg_errors = my_predbat.arg_errors
@@ -795,6 +806,62 @@ def test_measured_floor_follows_soc(my_predbat):
     return failed
 
 
+def test_measured_floor_house_credit(my_predbat):
+    """export_budget_house_credit lowers the measured floor by the house's expected draw until the next cycle, from the lowest recent load"""
+    from const import EXPORT_MODE_TARGET
+    from utils import pack_export_limit, export_target_of
+    from export_budget import export_budget_house_credit
+
+    failed = False
+    # The helper: pv_origin credits the whole load, pv_equivalent only what PV leaves, both converted to stored kWh
+    for mode, expect in ((1, 2.4 * 5 / 60 / 0.9), (2, 1.4 * 5 / 60 / 0.9)):
+        got = export_budget_house_credit(mode, 2.4, 1.0, 5, 0.9)
+        if abs(got - expect) > 1e-9:
+            print("ERROR: export_budget_house_credit mode {} gave {} expected {}".format(mode, got, expect))
+            failed = True
+    if export_budget_house_credit(1, 2.4, 0.0, 0, 0.9) != 0.0 or export_budget_house_credit(1, -1.0, 0.0, 5, 0.9) != 0.0:
+        print("ERROR: export_budget_house_credit should be 0 for no time or no load")
+        failed = True
+
+    minutes_now = FIXTURE_MINUTES_NOW
+    my_predbat.minutes_now = minutes_now
+    my_predbat.soc_max = 10.0
+    my_predbat.soc_kw = 5.0
+    my_predbat.battery_loss_discharge = 1.0
+    my_predbat.inverter_loss = 1.0
+    steady = {0: 10.0, 15: 9.4, 30: 8.8}  # 2.4 kW over each of the last two 15 minute spans
+    # credit, mode, seed, load_power W, pv_power W, load_minutes, expected target. pv_origin 20% of 5 kWh -> 1 kWh exportable -> 40%
+    # without credit; 2.4 kW for 5 minutes adds 0.2 kWh -> 38%; the lowest load wins (live 1.2 kW -> 39%, a recent 15 minute span
+    # at 1.2 kW -> 39%); pv_equivalent bucket 1 kWh with 1.2 kW PV credits 1.2 kW -> 39%; no load data -> no credit
+    cases = (
+        (False, 1, (0.0, 0.2), 2400, 0, steady, 40),
+        (True, 1, (0.0, 0.2), 2400, 0, steady, 38),
+        (True, 1, (0.0, 0.2), 1200, 0, steady, 39),
+        (True, 1, (0.0, 0.2), 2400, 0, {0: 10.0, 15: 9.7, 30: 9.1}, 39),
+        (True, 2, (1.0, 0.0), 2400, 1200, steady, 39),
+        (True, 1, (0.0, 0.2), None, 0, {}, 40),
+    )
+    for credit_on, mode, seed, load_power, pv_power, load_minutes, expect in cases:
+        my_predbat.export_budget_house_credit = credit_on
+        my_predbat.export_budget_mode = mode
+        my_predbat.export_budget_seed = seed
+        my_predbat.load_power = load_power
+        my_predbat.pv_power = pv_power
+        my_predbat.load_minutes = dict(load_minutes)
+        my_predbat.export_budget_floor_applied = {}
+        my_predbat.export_window_best = [{"start": minutes_now - 30, "end": minutes_now + 30, "average": 50.0, "target": 10.0}]
+        my_predbat.export_limits_best = [pack_export_limit(EXPORT_MODE_TARGET, 10, 1.0)]
+        my_predbat.apply_export_budget_floor()
+        target = export_target_of(my_predbat.export_limits_best[0])
+        if target != expect:
+            print("ERROR: export_budget house credit {} mode {} load {} W pv {} W gave {} expected {}".format(credit_on, mode, load_power, pv_power, target, expect))
+            failed = True
+    my_predbat.export_budget_house_credit = False
+    my_predbat.export_budget_mode = 0
+    my_predbat.export_budget_seed = None
+    return failed
+
+
 def test_cap_seed_consumers(my_predbat):
     """With a cap below the stored PV, the sensor and the measured export floor use the capped PV part"""
     from const import EXPORT_MODE_TARGET
@@ -922,6 +989,9 @@ def run_export_budget_tests(my_predbat):
                 "inverter_loss",
                 "predict_export_budget",
                 "export_budget_floor_applied",
+                "export_budget_house_credit",
+                "load_power",
+                "pv_power",
             )
         }
         try:
@@ -932,6 +1002,7 @@ def run_export_budget_tests(my_predbat):
             failed |= test_publish_sensor(my_predbat)
             failed |= test_measured_floor(my_predbat)
             failed |= test_measured_floor_follows_soc(my_predbat)
+            failed |= test_measured_floor_house_credit(my_predbat)
             failed |= test_cap_seed_consumers(my_predbat)
         finally:
             for attr, value in saved.items():
