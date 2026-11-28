@@ -5433,9 +5433,10 @@ class Fetch:
             self.log("Warn: export_budget_cap_kwh {} must be a positive number of kWh - using the battery size".format(cap_arg))
             budget_cap = 0.0
         self.export_budget_cap_kwh = budget_cap
+        self.export_budget_house_credit = bool(self.get_arg("export_budget_house_credit", False))
         if budget_mode:
             mode_name = [name for name, value in EXPORT_BUDGET_MODE_NAMES.items() if value == budget_mode][0]
-            self.log("Export energy budget enabled in {} mode".format(mode_name))
+            self.log("Export energy budget enabled in {} mode{}".format(mode_name, ", house credit on" if self.export_budget_house_credit else ""))
         self.calculate_inday_adjustment = self.get_arg("calculate_inday_adjustment")
         self.calculate_regions = True
         self.calculate_import_low_export = self.get_arg("calculate_import_low_export")
