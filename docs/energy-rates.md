@@ -1030,6 +1030,7 @@ battery exports within such a rule. Set in `apps.yaml`:
 ```yaml
   export_budget_mode: pv_origin   # off (default) | pv_origin | pv_equivalent
   # export_budget_cap_kwh: 7.1    # defaults to the battery size
+  # export_budget_house_credit: True  # off by default, see below
 ```
 
 - **pv_origin**: Predbat tracks how much of the stored energy came from PV and how much from the
@@ -1073,6 +1074,15 @@ that floor falls as the house draws the battery down: the plan's target is the l
 of the window reaches, and the export steps down to it over several cycles, each one within the budget
 measured at the time.
 
+That floor counts every kWh the SoC drops, the house's share included, so within one cycle the export
+stops once the house and the export together have drawn the budget: with a small budget and a house
+load of a few kW a cycle may export little or nothing. `export_budget_house_credit: True` lowers the
+floor further by the house's expected draw from the battery until the next cycle (5 minutes), at the
+lowest of the live `load_power` and the average load over each of the last two 15 minute spans
+(`pv_equivalent` credits only the load PV doesn't cover). A cycle can then export its whole budget, but
+if the house uses less than that estimate the difference is exported beyond the budget; the replay
+counts it in `noncompliant_export_kwh`, so watch that attribute after turning it on.
+
 Each cycle Predbat replays up to the last 7 days of `pv_today`, `export_today` and `import_today` history and
 the house load history it uses for load prediction (from `load_today`, after Predbat's own corrections) to
 find where the budget stands. It uses the history already loaded for load prediction, so the replay is shorter
@@ -1080,8 +1090,8 @@ when [days_previous](apps-yaml.md#days_previous) covers fewer days (`history_ste
 many 5 minute steps were replayed). For `pv_origin` it also reads 7 days of the battery's `soc_percent` (or
 `soc_kw`) history, so conversion losses are not mistaken for PV charge
 (the SoC and load meters tick in coarse steps, so battery output and house load are matched across up to
-30 minutes before a difference counts as a loss, which comes out of the PV and grid parts in proportion); without that history it estimates the
-battery flow and logs a warning. It publishes `predbat.export_budget` (exportable kWh now, with
+30 minutes before a difference counts as a loss, which comes out of the PV and grid parts in proportion); without that
+history it estimates the battery flow and logs a warning. It publishes `predbat.export_budget` (exportable kWh now, with
 `planned_battery_export_kwh` and `noncompliant_export_kwh` - export in the replayed history the rule would not
 have allowed). Its `results` attribute holds the budget over the best plan in the same format as
 `predbat.soc_kw_best`, so it can be charted next to the planned SoC. All its attributes are listed in [Output
