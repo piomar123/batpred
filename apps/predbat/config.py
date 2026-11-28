@@ -2769,6 +2769,7 @@ APPS_SCHEMA = {
     "prediction_kernel_enable": {"type": "boolean"},
     "export_budget_mode": {"type": "string|boolean", "allowed": ["off", "pv_origin", "pv_equivalent"]},
     "export_budget_cap_kwh": {"type": "float", "zero": True},
+    "export_budget_house_credit": {"type": "boolean"},
     "log_count": {"type": "integer", "min": 2, "max": 100},
     "ha_url": {"type": "string", "empty": False},
     "ha_key": {"type": "string", "empty": False},

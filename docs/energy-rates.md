@@ -791,6 +791,7 @@ battery exports within such a rule. Set in `apps.yaml`:
 ```yaml
   export_budget_mode: pv_origin   # off (default) | pv_origin | pv_equivalent
   # export_budget_cap_kwh: 7.1    # defaults to the battery size
+  # export_budget_house_credit: True  # off by default, see below
 ```
 
 - **pv_origin**: Predbat tracks how much of the stored energy came from PV and how much from the
@@ -828,6 +829,15 @@ allows (rounded up to a whole percent). The battery covering the house doesn't s
 that floor falls as the house draws the battery down: the plan's target is the lowest floor any step
 of the window reaches, and the export steps down to it over several cycles, each one within the budget
 measured at the time.
+
+That floor counts every kWh the SoC drops, the house's share included, so within one cycle the export
+stops once the house and the export together have drawn the budget: with a small budget and a house
+load of a few kW a cycle may export little or nothing. `export_budget_house_credit: True` lowers the
+floor further by the house's expected draw from the battery until the next cycle (5 minutes), at the
+lowest of the live `load_power` and the average load over each of the last two 15 minute spans
+(`pv_equivalent` credits only the load PV doesn't cover). A cycle can then export its whole budget, but
+if the house uses less than that estimate the difference is exported beyond the budget; the replay
+counts it in `noncompliant_export_kwh`, so watch that attribute after turning it on.
 
 Each cycle Predbat replays up to the last 7 days of `pv_today`, `export_today`, `import_today` and
 `load_today` history to find where the budget stands. It uses the history already loaded for load

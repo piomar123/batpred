@@ -41,7 +41,7 @@ from const import (
     EXPORT_MODE_IDLE,
     RUN_EVERY,
 )
-from export_budget import EXPORT_BUDGET_PV_EQUIVALENT, export_budget_floor_percent, export_budget_seed_pv_part
+from export_budget import EXPORT_BUDGET_PV_EQUIVALENT, export_budget_floor_percent, export_budget_house_credit, export_budget_seed_pv_part
 
 from utils import (
     available_cpu_count,
@@ -4424,21 +4424,43 @@ class Plan:
             else:
                 window["target"] = plan_target
 
+    def export_budget_house_load_kw(self):
+        """House load (kW) to credit the measured export floor with (export_budget_house_credit): the lowest of the live
+        load power and the average load over each of the last two 15 minute spans, so a load that has just dropped is
+        not over-credited. load_today ticks in 0.1 kWh, which 15 minute spans smooth to within 0.4 kW. 0 when unknown.
+        """
+        candidates = []
+        load_power = getattr(self, "load_power", None)
+        if load_power is not None and load_power >= 0:
+            candidates.append(load_power / 1000.0)
+        load_minutes = self.load_minutes or {}
+        for start in (0, 15):
+            if start in load_minutes and (start + 15) in load_minutes:
+                candidates.append(max(load_minutes[start] - load_minutes[start + 15], 0.0) * 4.0)
+        return min(candidates) if candidates else 0.0
+
     def apply_export_budget_floor(self):
         """Hold export windows running now, or starting before the next cycle, at or above the measured SoC minus the
         energy the export budget allows now (seeded from history every cycle). The inverter force exports at full power
         down to the target while the battery also covers the house, so a lower target could sell more than the budget.
+        With export_budget_house_credit the floor is lowered further by the house's expected draw from the battery until
+        the next cycle (which doesn't spend the budget), so a cycle can export its whole budget; a house load below the
+        estimate then exports that difference beyond the budget.
         """
         if not self.export_budget_mode:
             return
         seed = self.export_budget_seed
+        stored_to_ac = self.battery_loss_discharge * self.inverter_loss
         if self.export_budget_mode == EXPORT_BUDGET_PV_EQUIVALENT:
-            stored_to_ac = self.battery_loss_discharge * self.inverter_loss
             exportable = seed[0] / stored_to_ac if seed and stored_to_ac > 0 else 0.0
         else:
             cap = self.export_budget_cap_kwh if self.export_budget_cap_kwh > 0 else self.soc_max
             exportable = export_budget_seed_pv_part(self.soc_kw, seed[1], cap) if seed else 0.0
-        floor_percent = export_budget_floor_percent(self.soc_kw, exportable, self.soc_max)
+        credit = 0.0
+        if self.export_budget_house_credit:
+            pv_kw = max(getattr(self, "pv_power", 0) or 0, 0) / 1000.0
+            credit = export_budget_house_credit(self.export_budget_mode, self.export_budget_house_load_kw(), pv_kw, RUN_EVERY, stored_to_ac)
+        floor_percent = export_budget_floor_percent(self.soc_kw, exportable + credit, self.soc_max)
         for window_n, window in enumerate(self.export_window_best):
             limit = self.export_limits_best[window_n]
             if window["start"] >= self.minutes_now + RUN_EVERY or window["end"] <= self.minutes_now or export_mode_of(limit) != EXPORT_MODE_TARGET:
@@ -4448,7 +4470,11 @@ class Plan:
                 self.export_limits_best[window_n] = pack_export_limit(EXPORT_MODE_TARGET, floor_percent, export_power_of(limit))
                 window["target"] = max(window.get("target", 0), float(floor_percent))
                 self.export_budget_floor_applied[(window["start"], window["end"])] = (limit, plan_target, self.export_limits_best[window_n])
-                self.log("Export energy budget: export {} - {} target raised to {}% (SoC {} kWh, exportable {} kWh)".format(self.time_abs_str(window["start"]), self.time_abs_str(window["end"]), floor_percent, dp2(self.soc_kw), dp2(exportable)))
+                self.log(
+                    "Export energy budget: export {} - {} target raised to {}% (SoC {} kWh, exportable {} kWh, house credit {} kWh)".format(
+                        self.time_abs_str(window["start"]), self.time_abs_str(window["end"]), floor_percent, dp2(self.soc_kw), dp2(exportable), dp2(credit)
+                    )
+                )
 
     def clip_export_slots(self, minutes_now, predict_soc, export_window_best, export_limits_best, record_export_windows, step, budget_exportable=None):
         """
