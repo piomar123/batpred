@@ -2764,6 +2764,7 @@ APPS_SCHEMA = {
     "metric_net_settlement_window_minutes": {"type": "integer", "min": 0, "max": 1440},
     "export_budget_mode": {"type": "string|boolean", "allowed": ["off", "pv_origin", "pv_equivalent"]},
     "export_budget_cap_kwh": {"type": "float", "zero": True},
+    "export_budget_house_credit": {"type": "boolean"},
     "log_count": {"type": "integer", "min": 2, "max": 100},
     "ha_url": {"type": "string", "empty": False},
     "ha_key": {"type": "string", "empty": False},
