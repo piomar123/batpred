@@ -126,6 +126,7 @@ from tests.test_plan_version_replace import run_plan_version_replace_tests
 from tests.test_plan_charge_keep import run_plan_charge_keep_tests
 from tests.test_record_length import run_record_length_tests
 from tests.test_charge_soc_step import run_charge_soc_step_tests
+from tests.test_soc_band import run_soc_band_tests
 from tests.test_pv_calibration import run_pv_calibration_tests
 from tests.test_pv_calibration_clipping import run_pv_calibration_clipping_tests
 from tests.test_pv_calibration_scan import run_pv_calibration_scan_tests
@@ -1258,6 +1259,7 @@ def main():
         ("plan_charge_keep", run_plan_charge_keep_tests, "calculate_plan works out the running charge once for optimise_charge_limit to keep", False),
         ("record_length", run_record_length_tests, "The plan record ends just before the repeat of the cheap charge, also while a window is running", False),
         ("charge_soc_step", run_charge_soc_step_tests, "Charge optimiser SoC step grows with the battery to at most CHARGE_SOC_STEPS_MAX levels (#6454)", False),
+        ("soc_band", run_soc_band_tests, "SoC band: the tiny score-only nudge towards a SoC band, both sides, cheap-only and the peak dial", False),
         ("pv_calibration", run_pv_calibration_tests, "PV calibration: shrunk fit, band, evidence merge", False),
         ("pv_calibration_scan", run_pv_calibration_scan_tests, "PV calibration: history scanned into per-slot day evidence", False),
         ("pv_calibration_update", run_pv_calibration_update_tests, "PV calibration: evidence storage, scan schedule and save guards", False),
