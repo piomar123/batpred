@@ -37,14 +37,16 @@ from utils import in_car_slot, in_iboost_slot
 # PkContext; ABI 12 (main) the rate grid curve rows; ABI 14 is both.
 # ABI 15: inverter_reserve_full_only_above_80 follows inverter_support_feedin_first in PkContext (#6423).
 # ABI 16: site_import_limit follows pv_ac_limit in PkContext (#5490).
-KERNEL_ABI_VERSION = 16
+# ABI 17: the SoC band fields after best_soc_keep_weight.
+KERNEL_ABI_VERSION = 17
 # Parity 22 (car cancel branch): an export over a cancellable car slot cancels it - car load off, buy-back penalty, dispatch rate reverted -
 # merged with main's parity 20. Parity 23 (main): the battery rate grids. Parity 24: both.
 # Parity 25: a Powerwall hold in the 81-96% band charges its grid top-up losses to metric_keep (#6423).
 # Parity 26: a battery charge is clamped so the site's grid import stays within site_import_limit (#5490).
 # Parity 27: on a hybrid that clamp moves no more PV to the AC side than the inverter passes (#5490).
 # Parity 28: the site import limit caps the charge window's charge rate instead of clamping every battery charge (#5490).
-KERNEL_PARITY_REVISION = 28
+# Parity 29: the SoC band in metric_keep.
+KERNEL_PARITY_REVISION = 29
 
 # Maximum number of cars supported by the kernel (PK_MAX_CARS in prediction_kernel.cpp)
 KERNEL_MAX_CARS = PREDBAT_MAX_CARS
@@ -100,6 +102,12 @@ class PkContext(ctypes.Structure):
         ("best_soc_min", ctypes.c_double),
         ("best_soc_keep", ctypes.c_double),
         ("best_soc_keep_weight", ctypes.c_double),
+        ("soc_band_low", ctypes.c_double),
+        ("soc_band_high", ctypes.c_double),
+        ("soc_band_weight", ctypes.c_double),
+        ("soc_band_cheap_only", ctypes.c_int32),
+        ("soc_band_rate_min", ctypes.c_double),
+        ("soc_band_peak_scale", ctypes.c_double),
         ("battery_loss", ctypes.c_double),
         ("battery_loss_discharge", ctypes.c_double),
         ("inverter_loss", ctypes.c_double),
@@ -872,6 +880,12 @@ def create_kernel_context(pred, static_cache=None):
         ctx.best_soc_min = pred.best_soc_min
         ctx.best_soc_keep = pred.best_soc_keep
         ctx.best_soc_keep_weight = pred.best_soc_keep_weight
+        ctx.soc_band_low = pred.soc_band_low
+        ctx.soc_band_high = pred.soc_band_high
+        ctx.soc_band_weight = pred.soc_band_weight
+        ctx.soc_band_cheap_only = 1 if pred.soc_band_cheap_only else 0
+        ctx.soc_band_rate_min = pred.soc_band_rate_min
+        ctx.soc_band_peak_scale = pred.soc_band_peak_scale
         ctx.battery_loss = pred.battery_loss
         ctx.battery_loss_discharge = pred.battery_loss_discharge
         ctx.inverter_loss = pred.inverter_loss

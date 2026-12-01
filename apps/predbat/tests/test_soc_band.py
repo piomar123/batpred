@@ -88,7 +88,7 @@ def run_soc_band_engine_tests(my_predbat, kernel):
     off = band_run(my_predbat, 0.0, 50.0, end, kernel=kernel)
     for name, value in snapshot.items():
         setattr(my_predbat, name, value)
-    failed |= check("{} test_off_identical".format(engine), tuple(off) == tuple(untouched), "{} vs {}".format(off, untouched))
+    failed |= check("{} test_off_identical".format(engine), tuple(off) == tuple(untouched), "scalars {} vs {}".format(off[:11], untouched[:11]))
 
     # Sizes: 25 kWh off the 75 kWh band edge x 10p x 0.04 x 4 h
     failed |= check_keep("{} test_low_side".format(engine), band_run(my_predbat, 0.04, 50.0, end, kernel=kernel), 40.0)
@@ -146,6 +146,15 @@ def run_soc_band_tests(my_predbat):
     saved_kernel = my_predbat.prediction_kernel_enable
     try:
         failed |= run_soc_band_engine_tests(my_predbat, kernel=False)
+        available, required_failure = kernel_available()
+        if available:
+            # The off check compares against the band as the caller left it, so start the kernel pass from the defaults again
+            for name, value in saved.items():
+                setattr(my_predbat, name, value)
+            failed |= run_soc_band_engine_tests(my_predbat, kernel=True)
+        elif required_failure:
+            print("ERROR: soc band: the prediction kernel is required but not available")
+            failed = True
     finally:
         restore_scenario_state(my_predbat, state)
         for name, value in saved.items():
