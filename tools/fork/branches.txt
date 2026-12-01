@@ -9,3 +9,4 @@ feat/predheat-two-zone              fork-only, Predheat two-zone mode
 feat/export-hold-freeze             not yet offered upstream
 fix/history-yesterday-recorded-rates  upstream issue/PR not opened yet
 fix/charge-window-24h-wrap          springfall2008/batpred#6298 (on main; the -v9.9.0 copy was for the v9.9.0 base)
+feat/soc-band                       fork-only for now (two-sided score-only SoC band; spec in home-assistant-raspberry4 2026-11-29)
