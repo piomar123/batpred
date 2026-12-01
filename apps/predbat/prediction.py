@@ -193,6 +193,13 @@ class Prediction(PredictionBatch):
             self.battery_loss_discharge = base.battery_loss_discharge
             self.best_soc_keep = base.best_soc_keep
             self.best_soc_keep_weight = base.best_soc_keep_weight
+            # SoC band in kWh; an upper edge below the lower one makes the band a point at the lower edge
+            self.soc_band_low = base.soc_band_low_percent / 100.0 * base.soc_max
+            self.soc_band_high = max(base.soc_band_high_percent / 100.0 * base.soc_max, self.soc_band_low)
+            self.soc_band_weight = base.soc_band_weight
+            self.soc_band_cheap_only = base.soc_band_cheap_only
+            self.soc_band_peak_scale = base.soc_band_peak_scale
+            self.soc_band_rate_min = base.rate_min
             self.best_soc_min = base.best_soc_min
             self.car_charging_battery_size = base.car_charging_battery_size
             self.rate_import = base.rate_import
@@ -752,6 +759,12 @@ class Prediction(PredictionBatch):
         all_active_keep = self.all_active_keep
         all_active_keep_max = self.all_active_keep_max
         best_soc_keep_weight = self.best_soc_keep_weight
+        soc_band_low = self.soc_band_low
+        soc_band_high = self.soc_band_high
+        soc_band_weight = self.soc_band_weight
+        soc_band_cheap_only = self.soc_band_cheap_only
+        soc_band_peak_scale = self.soc_band_peak_scale
+        soc_band_rate_min = self.soc_band_rate_min
         best_soc_keep_orig = self.best_soc_keep
         debug_enable = self.debug_enable
         set_reserve_enable = self.set_reserve_enable
@@ -1461,6 +1474,16 @@ class Prediction(PredictionBatch):
                 # A manual or alert floor still costs something to miss at a free or negative rate (#5162)
                 keep_rate = max(import_rate, KEEP_TARGET_MIN_RATE) if alert_keep > 0 else import_rate
                 metric_keep += (best_soc_keep - soc) * keep_rate * keep_minute_scaling * step / 60.0
+
+            # SoC band: a tiny score-only nudge towards the band each hour, with no four hour fade in. With cheap only
+            # both sides count only at the cheapest import rate; outside it the low side counts x soc_band_peak_scale,
+            # which pulls towards using the battery late in a peak
+            if soc_band_weight > 0:
+                band_cheap = not soc_band_cheap_only or import_rate <= soc_band_rate_min + 0.01
+                if soc < soc_band_low:
+                    metric_keep += (soc_band_low - soc) * max(import_rate, 1.0) * soc_band_weight * (1.0 if band_cheap else soc_band_peak_scale) * step / 60.0
+                elif soc > soc_band_high and band_cheap:
+                    metric_keep += (soc - soc_band_high) * max(import_rate, 1.0) * soc_band_weight * step / 60.0
 
             # Metric keep max - pretend the excess above the ceiling should have been exported instead of held
             if best_soc_max >= 0 and soc >= best_soc_max:
