@@ -5268,6 +5268,7 @@ class Fetch:
         self.soc_band_weight = self.get_arg("soc_band_weight")
         self.soc_band_cheap_only = self.get_arg("soc_band_cheap_only")
         self.soc_band_peak_scale = self.get_arg("soc_band_peak_scale")
+        self.soc_band_margin_hours = self.get_arg("soc_band_margin_hours")
         self.set_soc_minutes = self.plan_interval_minutes
         self.set_window_minutes = self.plan_interval_minutes
         self.inverter_set_charge_before = self.get_arg("inverter_set_charge_before")
