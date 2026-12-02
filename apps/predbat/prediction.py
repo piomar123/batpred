@@ -48,6 +48,29 @@ BAND_HOLD_MIN_PERCENT = 80
 BAND_HOLD_ROUND_UP_PERCENT = 97
 
 
+def soc_band_margin_steps(rate_import, rate_min, minutes_now, forecast_minutes, margin_hours):
+    """Absolute minutes of the forecast steps inside the SoC band margin (soc_band_margin_hours).
+
+    A step is in the margin when its import rate is above the cheapest (rate_min + 0.01, as the band's cheap test) and
+    a cheapest-rate step starts no more than margin_hours later. Rates are looked up as far as margin_hours past the
+    forecast, so the last steps see a refill just beyond it; a minute with no rate is never cheapest.
+    """
+    margin_minutes = int(round(float(margin_hours or 0) * 60))
+    steps = set()
+    if margin_minutes <= 0:
+        return steps
+    next_cheap = None
+    last = forecast_minutes - PREDICT_STEP + margin_minutes
+    last -= last % PREDICT_STEP
+    for minute in range(last, -PREDICT_STEP, -PREDICT_STEP):
+        rate = rate_import.get(minute + minutes_now)
+        if rate is not None and rate <= rate_min + 0.01:
+            next_cheap = minute
+        elif next_cheap is not None and next_cheap - minute <= margin_minutes and minute < forecast_minutes:
+            steps.add(minute + minutes_now)
+    return steps
+
+
 def get_diff(battery_draw, pv_dc, pv_ac, load_yesterday, inverter_loss, inverter_loss_recp):
     """
     Get AC output difference
@@ -206,6 +229,7 @@ class Prediction(PredictionBatch):
             self.soc_band_cheap_only = base.soc_band_cheap_only
             self.soc_band_peak_scale = base.soc_band_peak_scale
             self.soc_band_rate_min = base.rate_min
+            self.soc_band_margin = soc_band_margin_steps(base.rate_import, base.rate_min, base.minutes_now, base.forecast_minutes, base.soc_band_margin_hours if self.soc_band_weight > 0 else 0)
             self.best_soc_min = base.best_soc_min
             self.car_charging_battery_size = base.car_charging_battery_size
             self.rate_import = base.rate_import
@@ -790,6 +814,7 @@ class Prediction(PredictionBatch):
         soc_band_cheap_only = self.soc_band_cheap_only
         soc_band_peak_scale = self.soc_band_peak_scale
         soc_band_rate_min = self.soc_band_rate_min
+        soc_band_margin = self.soc_band_margin
         best_soc_keep_orig = self.best_soc_keep
         debug_enable = self.debug_enable
         set_reserve_enable = self.set_reserve_enable
@@ -1520,10 +1545,15 @@ class Prediction(PredictionBatch):
 
             # SoC band: a tiny score-only nudge towards the band each hour, with no four hour fade in. With cheap only
             # both sides count only at the cheapest import rate; outside it the low side counts x soc_band_peak_scale,
-            # which pulls towards using the battery late in a peak
+            # which pulls towards using the battery late in a peak. In the margin before the cheapest rate starts
+            # (soc_band_margin_hours) the band gives way to a cost for every kWh held above best_soc_keep, so a hold that
+            # costs nothing on the forecast is dropped and the battery runs the house before the refill
             if soc_band_weight > 0:
                 band_cheap = not soc_band_cheap_only or import_rate <= soc_band_rate_min + 0.01
-                if soc < soc_band_low:
+                if minute_absolute in soc_band_margin:
+                    if soc > best_soc_keep:
+                        metric_keep += (soc - best_soc_keep) * max(import_rate, 1.0) * soc_band_weight * step / 60.0
+                elif soc < soc_band_low:
                     metric_keep += (soc_band_low - soc) * max(import_rate, 1.0) * soc_band_weight * (1.0 if band_cheap else soc_band_peak_scale) * step / 60.0
                 elif soc > soc_band_high and band_cheap:
                     metric_keep += (soc - soc_band_high) * max(import_rate, 1.0) * soc_band_weight * step / 60.0
