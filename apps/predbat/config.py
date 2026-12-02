@@ -531,6 +531,18 @@ CONFIG_ITEMS = [
         "enable": "expert_mode",
     },
     {
+        "name": "soc_band_margin_hours",
+        "friendly_name": "SoC band margin before the cheapest rate",
+        "type": "input_number",
+        "min": 0,
+        "max": 6,
+        "step": 0.5,
+        "unit": "hours",
+        "icon": "mdi:timer-sand",
+        "default": 0.0,
+        "enable": "expert_mode",
+    },
+    {
         "name": "metric_min_improvement_plan",
         "friendly_name": "Metric Min Improvement Plan",
         "description": "Minimum improvement required before Predbat considers a newly calculated plan sufficiently better than the previous plan.",
