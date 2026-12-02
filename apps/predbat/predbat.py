@@ -499,6 +499,7 @@ class PredBat(hass.Hass, Octopus, Energidataservice, Stromligning, Fetch, Plan, 
         self.soc_band_weight = 0.0
         self.soc_band_cheap_only = False
         self.soc_band_peak_scale = 0.0
+        self.soc_band_margin_hours = 0.0
         self.rate_min = 0
         self.rate_min_minute = 0
         self.rate_min_forward = {}
