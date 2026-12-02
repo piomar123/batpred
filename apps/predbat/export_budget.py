@@ -64,18 +64,30 @@ def export_budget_house_from_battery(mode, battery_out, load, pv):
     return min(battery_out, max(load - pv, 0.0))
 
 
-def export_budget_house_credit(mode, load_kw, pv_kw, minutes, stored_to_ac):
-    """Stored kWh the battery is expected to spend on the house over the next `minutes` (export_budget_house_credit).
+def export_budget_house_credit(mode, load_kw, pv_kw, minutes, stored_to_ac, exportable, battery_kw):
+    """Stored kWh the measured floor may drop below the budget for the house (export_budget_house_credit).
 
     Serving the house doesn't spend the export budget, but the measured floor counts every kWh the SoC drops,
     so without this credit a cycle stops exporting as soon as the house has drawn the battery down by the
     budget. The house share follows the mode's rule (export_budget_house_from_battery), at the load expected
-    now, converted from AC at the meter to stored energy.
+    now, converted from AC at the meter to stored energy (h, stored kW).
+
+    The battery force exports at `battery_kw` (stored kW), faster than the house draws, so it reaches the floor
+    before the cycle ends and only then holds: the house draws for that shorter time only. Draining D at p
+    exports D * (1 - h / p), so the floor may drop exportable * h / (p - h) below the budget and no more - not
+    the house's draw over the whole cycle, which exported grid energy whenever the budget was small (2026-11-30
+    20:40 and 2026-12-01 08:15, with nothing exportable left). Capped at the draw over `minutes`, when the
+    floor is not reached within the cycle; a battery that can't outrun the house exports nothing, so the
+    whole draw is credited then.
     """
     if minutes <= 0 or stored_to_ac <= 0:
         return 0.0
-    house_kw = export_budget_house_from_battery(mode, float("inf"), max(load_kw, 0.0), max(pv_kw, 0.0))
-    return house_kw * minutes / 60.0 / stored_to_ac
+    house_ac = export_budget_house_from_battery(mode, float("inf"), max(load_kw, 0.0), max(pv_kw, 0.0))
+    house_kw = house_ac / stored_to_ac
+    credit = house_kw * minutes / 60.0
+    if battery_kw > house_kw:
+        credit = min(credit, max(exportable, 0.0) * house_kw / (battery_kw - house_kw))
+    return credit
 
 
 def export_budget_battery_export_allowed(mode, bucket, pv_part, grid_part, pv_now, pv_direct_export, house_from_battery_ac, stored_to_ac):

@@ -814,14 +814,23 @@ def test_measured_floor_house_credit(my_predbat):
 
     failed = False
     # The helper: pv_origin credits the whole load, pv_equivalent only what PV leaves, both converted to stored kWh
+    # (with plenty exportable and a fast battery the whole cycle's draw is credited)
     for mode, expect in ((1, 2.4 * 5 / 60 / 0.9), (2, 1.4 * 5 / 60 / 0.9)):
-        got = export_budget_house_credit(mode, 2.4, 1.0, 5, 0.9)
+        got = export_budget_house_credit(mode, 2.4, 1.0, 5, 0.9, 10.0, 100.0)
         if abs(got - expect) > 1e-9:
             print("ERROR: export_budget_house_credit mode {} gave {} expected {}".format(mode, got, expect))
             failed = True
-    if export_budget_house_credit(1, 2.4, 0.0, 0, 0.9) != 0.0 or export_budget_house_credit(1, -1.0, 0.0, 5, 0.9) != 0.0:
+    if export_budget_house_credit(1, 2.4, 0.0, 0, 0.9, 1.0, 3.6) != 0.0 or export_budget_house_credit(1, -1.0, 0.0, 5, 0.9, 1.0, 3.6) != 0.0:
         print("ERROR: export_budget_house_credit should be 0 for no time or no load")
         failed = True
+    # The battery reaches the floor early when the budget is small: 0.05 kWh exportable, house 2.4 kW, battery 3.6 kW ->
+    # 0.05 * 2.4 / 1.2 = 0.1 kWh (draining 0.15 at 3.6 kW takes 2.5 min, the house uses 0.1, 0.05 is exported); nothing
+    # exportable -> no credit; a battery no faster than the house can't export, so the whole draw (0.2) is credited
+    for exportable, battery_kw, expect in ((0.05, 3.6, 0.1), (0.0, 3.6, 0.0), (0.05, 2.4, 0.2), (0.05, 2.0, 0.2)):
+        got = export_budget_house_credit(1, 2.4, 0.0, 5, 1.0, exportable, battery_kw)
+        if abs(got - expect) > 1e-9:
+            print("ERROR: export_budget_house_credit exportable {} battery {} kW gave {} expected {}".format(exportable, battery_kw, got, expect))
+            failed = True
 
     minutes_now = FIXTURE_MINUTES_NOW
     my_predbat.minutes_now = minutes_now
@@ -829,6 +838,8 @@ def test_measured_floor_house_credit(my_predbat):
     my_predbat.soc_kw = 5.0
     my_predbat.battery_loss_discharge = 1.0
     my_predbat.inverter_loss = 1.0
+    my_predbat.battery_rate_max_discharge = 3.6 / 60.0
+    my_predbat.battery_rate_max_scaling_discharge = 1.0
     steady = {0: 10.0, 15: 9.4, 30: 8.8}  # 2.4 kW over each of the last two 15 minute spans
     # credit, mode, seed, load_power W, pv_power W, load_minutes, expected target. pv_origin 20% of 5 kWh -> 1 kWh exportable -> 40%
     # without credit; 2.4 kW for 5 minutes adds 0.2 kWh -> 38%; the lowest load wins (live 1.2 kW -> 39%, a recent 15 minute span
@@ -840,6 +851,12 @@ def test_measured_floor_house_credit(my_predbat):
         (True, 1, (0.0, 0.2), 2400, 0, {0: 10.0, 15: 9.7, 30: 9.1}, 39),
         (True, 2, (1.0, 0.0), 2400, 1200, steady, 39),
         (True, 1, (0.0, 0.2), None, 0, {}, 40),
+        # a small budget: 1% PV of 5 kWh = 0.05 kWh -> credit 0.1 (not the cycle's 0.2) -> (5 - 0.15) / 10 = 49%, not 48%
+        (True, 1, (0.0, 0.01), 2400, 0, steady, 49),
+        # nothing exportable: no credit, the floor stays at the SoC (the battery only covers the house)
+        (True, 1, None, 2400, 0, steady, 50),
+        # a house load above the battery's 3.6 kW: the battery can't export, the cycle's whole draw (4 kW x 5 min) is credited
+        (True, 1, (0.0, 0.2), 4000, 0, {0: 10.0, 15: 9.0, 30: 8.0}, 37),
     )
     for credit_on, mode, seed, load_power, pv_power, load_minutes, expect in cases:
         my_predbat.export_budget_house_credit = credit_on
@@ -990,6 +1007,8 @@ def run_export_budget_tests(my_predbat):
                 "predict_export_budget",
                 "export_budget_floor_applied",
                 "export_budget_house_credit",
+                "battery_rate_max_discharge",
+                "battery_rate_max_scaling_discharge",
                 "load_power",
                 "pv_power",
             )
