@@ -831,11 +831,14 @@ measured at the time.
 That floor counts every kWh the SoC drops, the house's share included, so within one cycle the export
 stops once the house and the export together have drawn the budget: with a small budget and a house
 load of a few kW a cycle may export little or nothing. `export_budget_house_credit: True` lowers the
-floor further by the house's expected draw from the battery until the next cycle (5 minutes), at the
-lowest of the live `load_power` and the average load over each of the last two 15 minute spans
-(`pv_equivalent` credits only the load PV doesn't cover). A cycle can then export its whole budget, but
-if the house uses less than that estimate the difference is exported beyond the budget; the replay
-counts it in `noncompliant_export_kwh`, so watch that attribute after turning it on.
+floor further by the house's expected draw from the battery, at the lowest of the live `load_power` and
+the average load over each of the last two 15 minute spans (`pv_equivalent` credits only the load PV
+doesn't cover). The battery exports faster than the house draws, so it reaches the floor before the
+cycle ends: the credit is the house's draw during that time only (budget x house / (battery - house)),
+at most the draw over the whole cycle (5 minutes), and nothing once the budget is spent. A cycle can
+then export its whole budget, but if the house uses less than that estimate the difference is exported
+beyond the budget; the replay counts it in `noncompliant_export_kwh`, so watch that attribute after
+turning it on.
 
 Each cycle Predbat replays up to the last 7 days of `pv_today`, `export_today`, `import_today` and
 `load_today` history to find where the budget stands. It uses the history already loaded for load
