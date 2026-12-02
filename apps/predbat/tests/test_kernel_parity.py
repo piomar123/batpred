@@ -87,6 +87,7 @@ SCENARIO_STATE_ATTRS = [
     "soc_band_weight",
     "soc_band_cheap_only",
     "soc_band_peak_scale",
+    "soc_band_margin_hours",
     "battery_rate_max_charge",
     "battery_rate_max_charge_dc",
     "battery_rate_max_discharge",
@@ -246,6 +247,7 @@ def apply_random_scenario(my_predbat, rng, cancel_rng=None):
     my_predbat.soc_band_high_percent = band_rng.choice([my_predbat.soc_band_low_percent, band_rng.randint(0, 100)])
     my_predbat.soc_band_cheap_only = band_rng.choice([False, True])
     my_predbat.soc_band_peak_scale = band_rng.choice([0.0, 0.25, round(band_rng.uniform(0, 1), 2)])
+    my_predbat.soc_band_margin_hours = band_rng.choice([0.0, 1.0, 2.5, band_rng.randint(1, 12) / 2.0])
 
     my_predbat.battery_rate_max_charge = rng.uniform(0.5, 5) / 60.0
     my_predbat.battery_rate_max_charge_dc = my_predbat.battery_rate_max_charge * rng.choice([1.0, 1.0, 1.5, 2.0])
@@ -750,6 +752,25 @@ def run_edge_case_tests(my_predbat):
             1.0,
             forecast_minutes,
         ),
+        (
+            "soc_band_margin",
+            {
+                "soc_band_weight": 0.04,
+                "soc_band_cheap_only": True,
+                "soc_band_peak_scale": 0.25,
+                "soc_band_margin_hours": 1.5,
+                "best_soc_keep": 10.0,
+                "soc_kw": 60.0,
+                "rate_import": {minute: 20.0 if minute < minutes_now + 120 else 10.0 for minute in range(forecast_minutes + minutes_now)},
+            },
+            [],
+            [],
+            [],
+            [],
+            0,
+            1.0,
+            forecast_minutes,
+        ),
         ("soc_band_high", {"soc_band_weight": 0.04, "soc_band_low_percent": 50, "soc_band_high_percent": 60, "soc_kw": 90.0}, [], [], [], [], 0, 1.0, forecast_minutes),
         ("end_record_zero", {"soc_kw": 20.0}, [], [], [], [], 1.0, 1.0, 0),
         ("end_record_half", {"soc_kw": 20.0}, [], [], [], [], 1.0, 1.0, forecast_minutes // 2),
@@ -992,6 +1013,7 @@ def run_edge_case_tests(my_predbat):
     my_predbat.soc_band_peak_scale = 0.0
     my_predbat.soc_band_low_percent = 75
     my_predbat.soc_band_high_percent = 75
+    my_predbat.soc_band_margin_hours = 0.0
 
     # pv90: the kernel must select the p90 arrays, skip the pv10 charge de-rate, and skip the
     # io_adjusted worst-case import rate. Distinct series per scenario so a wrong selection shows up.
