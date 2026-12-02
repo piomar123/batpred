@@ -4443,9 +4443,9 @@ class Plan:
         """Hold export windows running now, or starting before the next cycle, at or above the measured SoC minus the
         energy the export budget allows now (seeded from history every cycle). The inverter force exports at full power
         down to the target while the battery also covers the house, so a lower target could sell more than the budget.
-        With export_budget_house_credit the floor is lowered further by the house's expected draw from the battery until
-        the next cycle (which doesn't spend the budget), so a cycle can export its whole budget; a house load below the
-        estimate then exports that difference beyond the budget.
+        With export_budget_house_credit the floor is lowered further by the house's expected draw from the battery while
+        the export runs down to it (which doesn't spend the budget, see export_budget_house_credit), so a cycle can export
+        its whole budget; a house load below the estimate then exports that difference beyond the budget.
         """
         if not self.export_budget_mode:
             return
@@ -4456,15 +4456,18 @@ class Plan:
         else:
             cap = self.export_budget_cap_kwh if self.export_budget_cap_kwh > 0 else self.soc_max
             exportable = export_budget_seed_pv_part(self.soc_kw, seed[1], cap) if seed else 0.0
-        credit = 0.0
-        if self.export_budget_house_credit:
-            pv_kw = max(getattr(self, "pv_power", 0) or 0, 0) / 1000.0
-            credit = export_budget_house_credit(self.export_budget_mode, self.export_budget_house_load_kw(), pv_kw, RUN_EVERY, stored_to_ac)
-        floor_percent = export_budget_floor_percent(self.soc_kw, exportable + credit, self.soc_max)
+        load_kw = self.export_budget_house_load_kw() if self.export_budget_house_credit else 0.0
+        pv_kw = max(getattr(self, "pv_power", 0) or 0, 0) / 1000.0
         for window_n, window in enumerate(self.export_window_best):
             limit = self.export_limits_best[window_n]
             if window["start"] >= self.minutes_now + RUN_EVERY or window["end"] <= self.minutes_now or export_mode_of(limit) != EXPORT_MODE_TARGET:
                 continue
+            credit = 0.0
+            if self.export_budget_house_credit:
+                # The battery's force export rate for this window (stored kW): the inverter runs it at the window's power
+                battery_kw = self.battery_rate_max_discharge * self.battery_rate_max_scaling_discharge * 60.0 * export_power_of(limit)
+                credit = export_budget_house_credit(self.export_budget_mode, load_kw, pv_kw, RUN_EVERY, stored_to_ac, exportable, battery_kw)
+            floor_percent = export_budget_floor_percent(self.soc_kw, exportable + credit, self.soc_max)
             if (export_target_of(limit) or 0) < floor_percent:
                 plan_target = window.get("target")
                 self.export_limits_best[window_n] = pack_export_limit(EXPORT_MODE_TARGET, floor_percent, export_power_of(limit))
