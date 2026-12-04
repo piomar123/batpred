@@ -2085,7 +2085,18 @@ class Fetch:
             soc_history = self.fetch_export_budget_soc_history()
             if not soc_history:
                 self.log("Warn: Export energy budget has no battery SoC history - estimating the battery flow from pv/import/export/load, which counts conversion losses as PV charge")
-        seed, noncompliant, steps = export_budget_replay(self.export_budget_mode, self.pv_today, self.export_today, self.import_today, self.load_minutes, self.soc_max, cap, soc_history=soc_history)
+        seed, noncompliant, steps = export_budget_replay(
+            self.export_budget_mode,
+            self.pv_today,
+            self.export_today,
+            self.import_today,
+            self.load_minutes,
+            self.soc_max,
+            cap,
+            soc_history=soc_history,
+            settlement_window=getattr(self, "metric_net_settlement_window_minutes", 0) or 0,
+            minutes_now=self.minutes_now,
+        )
         if seed is None:
             self.log("Warn: Export energy budget has no usable pv/export/import/load history - treating nothing as exportable")
         self.export_budget_seed = seed

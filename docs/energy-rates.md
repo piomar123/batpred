@@ -847,7 +847,8 @@ days (`history_steps` on the sensor shows how many 5 minute steps were replayed)
 battery's `soc_percent` (or `soc_kw`) history, so conversion losses are not mistaken for PV charge (the SoC and load meters tick in coarse steps, so battery output and house load are matched across up to 30 minutes before a difference counts as a loss, which comes out of the PV and grid parts in proportion);
 without that history it estimates the battery flow and logs a warning. It publishes `predbat.export_budget`
 (exportable kWh now, with `planned_battery_export_kwh` and `noncompliant_export_kwh` - export in the
-replayed history the rule would not have allowed). Its `results` attribute holds the budget over the
+replayed history the rule would not have allowed; with `metric_net_settlement_window_minutes` set, export beyond the
+rule is offset by grid import in the same settlement window, in either order, as the bill nets them). Its `results` attribute holds the budget over the
 best plan in the same format as `predbat.soc_kw_best`, so it can be charted next to the planned SoC.
 
 This is a planning aid, not legal advice. Check the rules that apply to you.

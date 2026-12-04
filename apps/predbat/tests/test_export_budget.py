@@ -582,6 +582,30 @@ def test_seed_hook(my_predbat):
     if not my_predbat.export_budget_seed or abs(my_predbat.export_budget_seed[0] - 9.6) > 1e-9 or my_predbat.export_budget_replay_steps != n:
         print("ERROR: export_budget seed hook gave {} steps {}".format(my_predbat.export_budget_seed, my_predbat.export_budget_replay_steps))
         failed = True
+    # The net settlement window nets the non-compliant export (as test_replay_settlement_window's first case); a base
+    # without the net settlement feature has no attribute and counts per step
+    n = 24
+    my_predbat.pv_today = cumulative([0.0] * n)
+    my_predbat.export_today = cumulative([1.0 if index == 12 else 0.0 for index in range(n)])
+    my_predbat.import_today = cumulative([{0: 1.0, 1: 1.0, 20: 0.6}.get(index, 0.0) for index in range(n)])
+    my_predbat.load_minutes = cumulative([0.6 if index == 20 else 0.0 for index in range(n)])
+    my_predbat.soc_max = 20.0
+    my_predbat.export_budget_mode = 1
+    my_predbat.minutes_now = 600
+    my_predbat.fetch_export_budget_soc_history = lambda: {}
+    try:
+        for window, expect in ((60, 0.4), (None, 1.0)):
+            if window is None:
+                if hasattr(my_predbat, "metric_net_settlement_window_minutes"):
+                    del my_predbat.metric_net_settlement_window_minutes
+            else:
+                my_predbat.metric_net_settlement_window_minutes = window
+            my_predbat.update_export_budget_seed()
+            if abs(my_predbat.export_budget_noncompliant_kwh - expect) > 1e-9:
+                print("ERROR: export_budget seed hook with settlement window {} gave non-compliant {} expected {}".format(window, my_predbat.export_budget_noncompliant_kwh, expect))
+                failed = True
+    finally:
+        del my_predbat.fetch_export_budget_soc_history
     my_predbat.export_budget_mode = 0
     my_predbat.update_export_budget_seed()
     if my_predbat.export_budget_seed is not None:
@@ -1067,6 +1091,7 @@ def run_export_budget_tests(my_predbat):
                 "manual_export_times",
                 "export_limits_best",
                 "minutes_now",
+                "metric_net_settlement_window_minutes",
                 "battery_loss_discharge",
                 "inverter_loss",
                 "predict_export_budget",
