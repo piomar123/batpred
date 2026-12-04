@@ -298,6 +298,70 @@ def test_replay_meter_ticks():
     return failed
 
 
+def test_replay_settlement_window():
+    """Battery export beyond the rules is offset by grid import in the same settlement window, in either order"""
+    failed = False
+    n = 24
+    zero = [0.0] * n
+
+    def series(values):
+        """Per-step energies, oldest first, from {step index: kWh}"""
+        return [values.get(index, 0.0) for index in range(n)]
+
+    def replay(mode, pv, exp, imp, load, window, minutes_now, soc=None):
+        """Replay with and without the settlement window, returns (noncompliant, noncompliant per step, seeds equal)"""
+        args = (mode, cumulative(pv), cumulative(exp), cumulative(imp), cumulative(load), 20.0, 20.0)
+        kwargs = {"soc_history": cumulative(soc)} if soc else {}
+        seed, noncompliant, _ = export_budget_replay(*args, settlement_window=window, minutes_now=minutes_now, **kwargs)
+        seed0, noncompliant0, _ = export_budget_replay(*args, **kwargs)
+        return noncompliant, noncompliant0, seed == seed0
+
+    # minutes_now 600: steps 0-11 start 08:00-08:55 (window 8), steps 12-23 09:00-09:55 (window 9). Grid charge 2 kWh in
+    # window 8 (it doesn't back window 9's export), export 1 kWh at step 12, then 0.6 kWh imported for the house at step 20
+    imp = series({0: 1.0, 1: 1.0, 20: 0.6})
+    load = series({20: 0.6})
+    exp = series({12: 1.0})
+    got, got0, same_seed = replay(EXPORT_BUDGET_PV_ORIGIN, zero, exp, imp, load, 60, 600)
+    failed = check(failed, close(got, 0.4) and close(got0, 1.0) and same_seed, "settlement window, export then import {} {} {}".format(got, got0, same_seed))
+    # Import before the export in the window
+    imp = series({0: 1.0, 1: 1.0, 13: 0.6})
+    load = series({13: 0.6})
+    exp = series({20: 1.0})
+    got, got0, same_seed = replay(EXPORT_BUDGET_PV_ORIGIN, zero, exp, imp, load, 60, 600)
+    failed = check(failed, close(got, 0.4) and close(got0, 1.0) and same_seed, "settlement window, import then export {} {} {}".format(got, got0, same_seed))
+    # pv_equivalent nets the same way
+    imp = series({20: 0.6})
+    load = series({20: 0.6})
+    exp = series({12: 1.0})
+    got, got0, same_seed = replay(EXPORT_BUDGET_PV_EQUIVALENT, zero, exp, imp, load, 60, 600)
+    failed = check(failed, close(got, 0.4) and close(got0, 1.0) and same_seed, "settlement window, pv_equivalent {} {} {}".format(got, got0, same_seed))
+    # Across midnight (minutes_now 90, step i starts at 5 * i - 90, the grid charge at 22:30): export at 23:55 isn't
+    # offset by import at 00:05...
+    imp = series({0: 1.0, 1: 1.0, 19: 0.6})
+    load = series({19: 0.6})
+    exp = series({17: 1.0})
+    got, got0, same_seed = replay(EXPORT_BUDGET_PV_ORIGIN, zero, exp, imp, load, 60, 90)
+    failed = check(failed, close(got, 1.0) and same_seed, "settlement window, midnight splits windows {} {}".format(got, same_seed))
+    # ...but import at 23:50 is in its window
+    imp = series({0: 1.0, 1: 1.0, 16: 0.6})
+    load = series({16: 0.6})
+    got, got0, same_seed = replay(EXPORT_BUDGET_PV_ORIGIN, zero, exp, imp, load, 60, 90)
+    failed = check(failed, close(got, 0.4) and same_seed, "settlement window, before midnight {} {}".format(got, same_seed))
+    # Measured SoC: the capped battery exporting 8 kWh (0.9 beyond the PV part), then 0.5 kWh imported for the house in
+    # the same window (export step 12 starts 09:50, import step 13 09:55)
+    m = 12
+    pv = [1.0] * m + [0.0, 0.0]
+    exp = [0.0] * m + [8.0, 0.0]
+    imp = [0.0] * m + [0.0, 0.5]
+    load = [0.0] * m + [0.0, 0.5]
+    soc = [1.0] * m + [-8.0, 0.0]
+    args = (EXPORT_BUDGET_PV_ORIGIN, cumulative(pv), cumulative(exp), cumulative(imp), cumulative(load), 20.0, 7.1)
+    seed, got, _ = export_budget_replay(*args, soc_history=cumulative(soc), settlement_window=60, minutes_now=600)
+    seed0, got0, _ = export_budget_replay(*args, soc_history=cumulative(soc))
+    failed = check(failed, close(got, 0.4) and close(got0, 0.9) and seed == seed0, "settlement window, measured SoC {} {} {} {}".format(got, got0, seed, seed0))
+    return failed
+
+
 def test_replay_skips_counter_glitch():
     """A counter reset pair (+300 then -300 kWh) is skipped, not counted"""
     failed = False
@@ -972,6 +1036,7 @@ def run_export_budget_tests(my_predbat):
     failed |= test_replay_skips_counter_glitch()
     failed |= test_replay_measured_soc()
     failed |= test_replay_meter_ticks()
+    failed |= test_replay_settlement_window()
     from tests.test_kernel_parity import snapshot_scenario_state, restore_scenario_state
 
     state = snapshot_scenario_state(my_predbat)

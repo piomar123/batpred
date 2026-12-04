@@ -169,7 +169,7 @@ def _replay_soc_delta(soc_history, ago, step):
     return value
 
 
-def export_budget_replay(mode, pv_today, export_today, import_today, load_minutes, soc_max, cap, minutes=EXPORT_BUDGET_REPLAY_DAYS * 24 * 60, step=5, soc_history=None):
+def export_budget_replay(mode, pv_today, export_today, import_today, load_minutes, soc_max, cap, minutes=EXPORT_BUDGET_REPLAY_DAYS * 24 * 60, step=5, soc_history=None, settlement_window=0, minutes_now=0):
     """Replay measured history (cumulative series keyed by minutes ago) through the budget rules.
 
     Returns (seed, noncompliant_kwh, steps). seed is (bucket, pv_share), or None when there is no usable
@@ -183,6 +183,8 @@ def export_budget_replay(mode, pv_today, export_today, import_today, load_minute
     Without SoC history the flow is estimated as PV + import - export - load, which reads conversion losses as
     charge, so it is only a fallback.
     Only the PV share of the stored energy is kept; the prediction applies it to the real SoC.
+    With settlement_window (minutes, windows counted on the clock of minutes_now, minutes from local midnight) battery
+    export beyond the rules is offset by grid import in the same window, in either order, as the bill nets them.
     """
     series = [pv_today, export_today]
     use_soc = False
@@ -204,6 +206,21 @@ def export_budget_replay(mode, pv_today, export_today, import_today, load_minute
     # export meter seemed not to take, each as [minutes ago, kWh] oldest first (see EXPORT_BUDGET_CARRY_MINUTES)
     unserved = []
     unexplained_pending = []
+    # Settlement window being netted: [window id, excess, import]
+    window = [None, 0.0, 0.0]
+
+    def settle(excess, imported, ago):
+        """Add a step's excess export and import to its settlement window, returns non-compliant export now closed"""
+        if settlement_window <= 0:
+            return excess
+        window_id = (minutes_now - ago - step) // settlement_window
+        closed = 0.0
+        if window_id != window[0]:
+            closed = max(window[1] - window[2], 0.0)
+            window[:] = [window_id, 0.0, 0.0]
+        window[1] += excess
+        window[2] += imported
+        return closed
 
     def take_carry(carry, amount):
         """Remove up to amount kWh from the oldest carry entries, returns how much was taken"""
@@ -243,7 +260,8 @@ def export_budget_replay(mode, pv_today, export_today, import_today, load_minute
         if pv is None or exported is None:
             continue
         if mode == EXPORT_BUDGET_PV_EQUIVALENT:
-            noncompliant += max(exported - (bucket + pv), 0.0)
+            imported = _replay_delta(import_today, ago, step) if (settlement_window > 0 and import_today) else 0.0
+            noncompliant += settle(max(exported - (bucket + pv), 0.0), imported or 0.0, ago)
             bucket = min(max(bucket + pv - exported, 0.0), cap)
         else:
             imported = _replay_delta(import_today, ago, step)
@@ -256,6 +274,7 @@ def export_budget_replay(mode, pv_today, export_today, import_today, load_minute
                     continue
             else:
                 flow = pv + imported - exported - load
+            excess = 0.0
             if flow > 0:
                 pv_in = min(flow, pv)
                 pv_part += pv_in
@@ -273,7 +292,6 @@ def export_budget_replay(mode, pv_today, export_today, import_today, load_minute
                 from_pv = min(pv_part, to_grid)
                 pv_part -= from_pv
                 excess = to_grid - from_pv
-                noncompliant += excess
                 grid_part = max(grid_part - excess, 0.0)
                 if use_soc:
                     # Match this step's unexplained output and unserved load against the other side's carry: a match is
@@ -292,6 +310,7 @@ def export_budget_replay(mode, pv_today, export_today, import_today, load_minute
                         unserved.append([ago, spare - matched])
                         while sum(entry[1] for entry in unserved) > EXPORT_BUDGET_CARRY_KWH:
                             take_carry(unserved, sum(entry[1] for entry in unserved) - EXPORT_BUDGET_CARRY_KWH)
+            noncompliant += settle(excess, imported, ago)
             total = pv_part + grid_part
             if soc_max > 0 and total > soc_max:
                 pv_part *= soc_max / total
@@ -300,6 +319,8 @@ def export_budget_replay(mode, pv_today, export_today, import_today, load_minute
                 grid_part += pv_part - cap
                 pv_part = cap
         steps += 1
+    # The last window (the current one) closes with what it has so far
+    noncompliant += max(window[1] - window[2], 0.0)
     # Output still waiting for a match when the history ends counts as a loss, so the budget is never overstated
     for _, kwh in unexplained_pending:
         pv_part, grid_part = book_loss((pv_part, grid_part), kwh)
