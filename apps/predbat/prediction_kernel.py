@@ -37,12 +37,15 @@ from utils import net_settlement_seed_from, in_car_slot, in_iboost_slot
 # PkContext; ABI 12 (main) the rate grid curve rows; ABI 14 is both.
 # ABI 15: inverter_reserve_full_only_above_80 follows inverter_support_feedin_first in PkContext (#6423).
 # ABI 16: the net settlement fields at the end of PkContext.
+# ABI 16: the export budget fields at the end of PkContext.
 KERNEL_ABI_VERSION = 16
 # Parity 22 (car cancel branch): an export over a cancellable car slot cancels it - car load off, buy-back penalty, dispatch rate reverted -
 # merged with main's parity 20. Parity 23 (main): the battery rate grids. Parity 24: both.
 # Parity 25: a Powerwall hold in the 81-96% band charges its grid top-up losses to metric_keep (#6423).
 # Parity 26: optional net settlement of import/export within wall-clock windows (metric_net_settlement_window_minutes).
-KERNEL_PARITY_REVISION = 26
+# Parity 26: the optional export energy budget (export_budget_mode) caps forced battery export.
+# Parity 27: pv_origin holds the PV part of the stored energy at the export budget cap.
+KERNEL_PARITY_REVISION = 27
 
 # Maximum number of cars supported by the kernel (PK_MAX_CARS in prediction_kernel.cpp)
 KERNEL_MAX_CARS = PREDBAT_MAX_CARS
@@ -166,6 +169,10 @@ class PkContext(ctypes.Structure):
         ("net_seed_export_kwh", ctypes.c_double),
         ("net_seed_export_credit", ctypes.c_double),
         ("net_seed_applied", ctypes.c_double),
+        ("export_budget_mode", ctypes.c_int32),
+        ("export_budget_cap", ctypes.c_double),
+        ("export_budget_seed_bucket", ctypes.c_double),
+        ("export_budget_seed_pv_share", ctypes.c_double),
     ]
 
 
@@ -950,6 +957,11 @@ def create_kernel_context(pred, static_cache=None):
             ctx.net_seed_applied = net_seed.applied
         else:
             ctx.net_seed_window = -1
+        ctx.export_budget_mode = int(getattr(pred, "export_budget_mode", 0) or 0)
+        budget_cap = getattr(pred, "export_budget_cap_kwh", 0.0) or 0.0
+        ctx.export_budget_cap = budget_cap if budget_cap > 0 else pred.soc_max
+        budget_seed = getattr(pred, "export_budget_seed", None) if ctx.export_budget_mode else None
+        ctx.export_budget_seed_bucket, ctx.export_budget_seed_pv_share = budget_seed if budget_seed else (0.0, 0.0)
 
         handle = lib.pk_context_create(ctypes.byref(ctx))
         if handle:
