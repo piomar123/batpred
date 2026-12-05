@@ -429,6 +429,28 @@ more money to do so.
 
 The default is 0.5 - this is the recommended setting.
 
+**input_number.predbat_soc_band_weight** (_expert_mode_) (default 0, off) turns on the SoC band, a tiny nudge that keeps the battery near a chosen state of charge
+when plans otherwise cost about the same, for example through a long flat-price weekend or a night at the cheapest rate.
+Every hour the planned SoC spends below **input_number.predbat_soc_band_low_percent** (default 75%) or above **input_number.predbat_soc_band_high_percent**
+(default 75%) is charged the distance outside the band in kWh times the import rate (at least 1p) times this weight.
+It applies across the whole plan with no 4 hour fade in, and only to the plan's score, never to its cost or to deciding exports.
+Keep it small, around 0.02-0.05, so it only breaks ties: it should not buy energy at a high rate or give up exports to sit in the band.
+**best_soc_keep** stays your hard-ish floor for a power cut; the band sits above it. An upper edge set below the lower one makes the band a single point at the lower edge.
+
+**switch.predbat_soc_band_cheap_only** (_expert_mode_) (default off) makes the band count only while the import rate is the cheapest in the forecast,
+so the battery is still used freely through a peak and is held near the band through cheap stretches (nights, flat-rate weekends).
+
+**input_number.predbat_soc_band_peak_scale** (_expert_mode_) (default 0) with cheap only on, the part below the band still counts outside the cheapest rate,
+scaled by this value. Above 0 it favours using the battery late in a peak rather than early (for example keeping it full until a high-priced export,
+then running the house from it), while the cheaper rate after the peak still pulls the battery down by the end of it. Around 0.25 is a gentle setting.
+
+**input_number.predbat_soc_band_margin_hours** (_expert_mode_) (default 0, off) in the last this many hours before the cheapest import rate starts,
+the band gives way to a small cost for every kWh held above **best_soc_keep** (the kWh above it times the import rate times the band weight, per hour).
+On a flat-priced peak, holding the battery and using it cost the same on the forecast, so a plan can hold late and expect to reach the floor right at
+the refill; when the house then uses less than forecast, the charge left over is refilled at the cheaper rate for nothing. With a margin the plan stops
+holding in that last stretch and runs the house from the battery earlier, so it still reaches the floor when the load comes in lower. Charge held for a
+valuable export is barely affected, since the cost is small. Needs the band weight above 0; 2-3 hours suits a two-rate tariff with a long peak.
+
 **input_number.predbat_best_soc_min** (_expert mode_) (default 0kWh) sets the minimum charge level (in kWh) for charging during each slot and the
 minimum force export level also (set to 0 if you want to skip some slots).
 If you set this to a non-zero value you will need to use the low rate threshold to control which slots you charge from or you may charge all the time.
