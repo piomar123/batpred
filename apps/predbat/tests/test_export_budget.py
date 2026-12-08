@@ -237,19 +237,64 @@ def test_replay_measured_soc():
     # Without SoC history the loss is read as PV charge (the fallback); with it the stored energy stays all grid
     failed = check(failed, seed_flow[1] > 0.01, "flow fallback should show the loss as PV charge {}".format(seed_flow))
     failed = check(failed, steps == 18 and close(seed[1], 0.0) and close(noncompliant, 0.0), "measured SoC phantom charge {} {} {}".format(seed, noncompliant, steps))
-    # 2 kWh PV charge, 3 kWh grid charge, then an unexplained 0.3 kWh drop (no load, no export): taken from the PV part first
+    # 2 kWh PV charge, 3 kWh grid charge, then an unexplained 0.3 kWh drop (no load, no export): a loss, taken from both
+    # parts in proportion (PV 2 - 0.12 = 1.88 of 4.7)
     pv = [1.0, 1.0, 0.0, 0.0, 0.0, 0.0]
     imp = [0.0, 0.0, 1.0, 1.0, 1.0, 0.0]
     soc = [1.0, 1.0, 1.0, 1.0, 1.0, -0.3]
     zero = [0.0] * 6
     seed, noncompliant, steps = export_budget_replay(EXPORT_BUDGET_PV_ORIGIN, cumulative(pv), cumulative(zero), cumulative(imp), cumulative(zero), 10.0, 10.0, soc_history=cumulative(soc))
-    failed = check(failed, close(seed[1], 1.7 / 4.7) and close(noncompliant, 0.0), "measured SoC unexplained drop {} {}".format(seed, noncompliant))
+    failed = check(failed, close(seed[1], 1.88 / 4.7) and close(noncompliant, 0.0), "measured SoC unexplained drop {} {}".format(seed, noncompliant))
     # Grid charge 2 kWh, then 1 kWh exported from the battery with no PV: non-compliant
     seed, noncompliant, steps = export_budget_replay(EXPORT_BUDGET_PV_ORIGIN, cumulative([0.0] * 3), cumulative([0.0, 0.0, 1.0]), cumulative([1.0, 1.0, 0.0]), cumulative([0.0] * 3), 10.0, 10.0, soc_history=cumulative([1.0, 1.0, -1.0]))
     failed = check(failed, close(noncompliant, 1.0) and close(seed[1], 0.0), "measured SoC non-compliant {} {}".format(seed, noncompliant))
     # SoC history starting part-way: the stored energy at the start counts as grid
     seed, noncompliant, steps = export_budget_replay(EXPORT_BUDGET_PV_ORIGIN, cumulative([1.0]), cumulative([0.0]), cumulative([0.0]), cumulative([0.0]), 10.0, 10.0, soc_history={5: 3.0, 0: 4.0})
     failed = check(failed, close(seed[1], 0.25), "measured SoC initial grid {}".format(seed))
+    return failed
+
+
+def test_replay_meter_ticks():
+    """Coarse SoC and load meter ticks: battery output the house used, split unevenly across steps, is house use, not a loss"""
+    failed = False
+    # 1 kWh PV charge and 2 kWh grid charge, then the battery runs a steady 0.1 kWh/step house: the SoC meter shows
+    # 0.15, 0.05, ... (0.6 kWh, all of it the house's). The extra 0.05 in a step is matched against the next step's
+    # unserved 0.05, so only the grid part pays: PV 1.0, grid 1.4
+    pv = [1.0, 0.0] + [0.0] * 6
+    imp = [0.0, 2.0] + [0.0] * 6
+    load = [0.0, 0.0] + [0.1] * 6
+    soc = [1.0, 2.0] + [-0.15, -0.05] * 3
+    zero = [0.0] * 8
+    seed, noncompliant, steps = export_budget_replay(EXPORT_BUDGET_PV_ORIGIN, cumulative(pv), cumulative(zero), cumulative(imp), cumulative(load), 10.0, 10.0, soc_history=cumulative(soc))
+    failed = check(failed, close(seed[1], 1.0 / 2.4) and close(noncompliant, 0.0), "meter ticks, output ahead of load {} {}".format(seed, noncompliant))
+    # The other way round (the load meter ticks first): unserved load waits for the later SoC drop
+    soc = [1.0, 2.0] + [-0.05, -0.15] * 3
+    seed, noncompliant, steps = export_budget_replay(EXPORT_BUDGET_PV_ORIGIN, cumulative(pv), cumulative(zero), cumulative(imp), cumulative(load), 10.0, 10.0, soc_history=cumulative(soc))
+    failed = check(failed, close(seed[1], 1.0 / 2.4) and close(noncompliant, 0.0), "meter ticks, load ahead of output {} {}".format(seed, noncompliant))
+    # Unserved load carried is capped: 3 steps of a 0.1 kWh house the battery runs (no import) while the SoC meter
+    # doesn't move, then a 0.3 kWh drop. Only 0.25 kWh counts as house use (grid part 2 -> 1.75), the other 0.05 is a
+    # loss from both parts in proportion
+    pv = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    imp = [0.0, 2.0, 0.0, 0.0, 0.0, 0.0]
+    load = [0.0, 0.0, 0.1, 0.1, 0.1, 0.0]
+    soc = [1.0, 2.0, 0.0, 0.0, 0.0, -0.3]
+    zero = [0.0] * 6
+    seed, noncompliant, steps = export_budget_replay(EXPORT_BUDGET_PV_ORIGIN, cumulative(pv), cumulative(zero), cumulative(imp), cumulative(load), 10.0, 10.0, soc_history=cumulative(soc))
+    failed = check(failed, close(seed[1], 1.0 / 2.75), "meter ticks, carry cap {} {}".format(seed, noncompliant))
+    # Load the grid met while the battery idled is not unserved: a later 0.3 kWh drop is all loss (PV 1 of 3 -> 0.9 of 2.7)
+    imp = [0.0, 2.0, 1.0, 1.0, 1.0, 0.0]
+    load = [0.0, 0.0, 1.0, 1.0, 1.0, 0.0]
+    seed, noncompliant, steps = export_budget_replay(EXPORT_BUDGET_PV_ORIGIN, cumulative(pv), cumulative(zero), cumulative(imp), cumulative(load), 10.0, 10.0, soc_history=cumulative(soc))
+    failed = check(failed, close(seed[1], 0.9 / 2.7), "meter ticks, grid-fed load is not unserved {} {}".format(seed, noncompliant))
+    # A drop left unmatched for the carry window is a loss even if load turns up later: 0.05 unexplained, 7 quiet
+    # steps (35 minutes), then 0.05 of unserved load
+    pv = [1.0, 0.0] + [0.0] * 9
+    imp = [0.0, 2.0] + [0.0] * 9
+    load = [0.0, 0.0, 0.0] + [0.0] * 7 + [0.05]
+    soc = [1.0, 2.0, -0.05] + [0.0] * 7 + [0.0]
+    zero = [0.0] * 11
+    seed, noncompliant, steps = export_budget_replay(EXPORT_BUDGET_PV_ORIGIN, cumulative(pv), cumulative(zero), cumulative(imp), cumulative(load), 10.0, 10.0, soc_history=cumulative(soc))
+    failed = check(failed, close(seed[1], 1.0 / 3.0), "meter ticks, carry window {} {}".format(seed, noncompliant))
     return failed
 
 
@@ -431,6 +476,17 @@ def test_config_parse(my_predbat):
             failed = True
     my_predbat.args.pop("export_budget_mode", None)
     my_predbat.args.pop("export_budget_cap_kwh", None)
+    # export_budget_house_credit: off unless set
+    for value, expect in ((None, False), (True, True), (False, False)):
+        if value is None:
+            my_predbat.args.pop("export_budget_house_credit", None)
+        else:
+            my_predbat.args["export_budget_house_credit"] = value
+        my_predbat.fetch_config_options()
+        if my_predbat.export_budget_house_credit is not expect:
+            print("ERROR: export_budget_house_credit {} parsed as {} expected {}".format(value, my_predbat.export_budget_house_credit, expect))
+            failed = True
+    my_predbat.args.pop("export_budget_house_credit", None)
     # `export_budget_mode: off` unquoted is YAML false: it means off and must pass apps.yaml validation
     my_predbat.args["export_budget_mode"] = False
     saved_arg_errors = my_predbat.arg_errors
@@ -641,6 +697,17 @@ def test_clip_budget_floor(my_predbat):
         if export_target_of(limits[0]) != expect_limit or windows[0]["target"] != expect_target:
             print("ERROR: export_budget clip floor mode {} exportable {} gave target {} window {} expected {} / {}".format(mode, exportable, export_target_of(limits[0]), windows[0]["target"], expect_limit, expect_target))
             failed = True
+    # The house draws the SoC down without spending the budget, so the floor falls during the window: the plan keeps
+    # the lowest floor any step reaches (25 minutes in: 5.5 kWh - 0.2 kWh -> 53%), not the start's (78%)
+    for mode, expect in ((1, 53), (2, 53)):
+        my_predbat.export_budget_mode = mode
+        windows = [{"start": minutes_now, "end": minutes_now + 30, "average": 50.0}]
+        limits = [pack_export_limit(EXPORT_MODE_TARGET, 0, 1.0)]
+        budget = {minute: 0.2 for minute in predict_soc}
+        _, limits = my_predbat.clip_export_slots(minutes_now, predict_soc, windows, limits, 1, 5, budget_exportable=budget)
+        if export_target_of(limits[0]) != expect or windows[0]["target"] != expect:
+            print("ERROR: export_budget clip floor over the window mode {} gave target {} window {} expected {}".format(mode, export_target_of(limits[0]), windows[0]["target"], expect))
+            failed = True
     my_predbat.export_budget_mode = 0
     return failed
 
@@ -677,6 +744,136 @@ def test_measured_floor(my_predbat):
         if export_mode_of(my_predbat.export_limits_best[3]) != EXPORT_MODE_FREEZE:
             print("ERROR: export_budget measured floor changed a freeze window: {}".format(my_predbat.export_limits_best[3]))
             failed = True
+    my_predbat.export_budget_mode = 0
+    my_predbat.export_budget_seed = None
+    return failed
+
+
+def test_measured_floor_follows_soc(my_predbat):
+    """The measured floor is undone before the next cycle, so it can fall as the battery runs the house, and the plan keeps its own target"""
+    from const import EXPORT_MODE_TARGET
+    from utils import pack_export_limit, export_target_of
+
+    failed = False
+    minutes_now = FIXTURE_MINUTES_NOW
+    my_predbat.minutes_now = minutes_now
+    my_predbat.soc_max = 10.0
+    my_predbat.battery_loss_discharge = 1.0
+    my_predbat.inverter_loss = 1.0
+    my_predbat.export_budget_mode = 1
+    my_predbat.export_budget_floor_applied = {}
+    plan_limit = pack_export_limit(EXPORT_MODE_TARGET, 10, 1.0)
+    my_predbat.export_window_best = [
+        {"start": minutes_now - 30, "end": minutes_now + 30, "average": 50.0, "target": 10.0},
+        {"start": minutes_now + 120, "end": minutes_now + 150, "average": 50.0, "target": 10.0},
+    ]
+    my_predbat.export_limits_best = [plan_limit, plan_limit]
+
+    # Cycle 1: 5 kWh stored, 20% PV -> 1 kWh exportable -> floor 40%
+    my_predbat.soc_kw = 5.0
+    my_predbat.export_budget_seed = (0.0, 0.2)
+    my_predbat.restore_export_budget_floor()
+    my_predbat.apply_export_budget_floor()
+    if export_target_of(my_predbat.export_limits_best[0]) != 40:
+        print("ERROR: export_budget floor cycle 1 gave {} expected 40".format(export_target_of(my_predbat.export_limits_best[0])))
+        failed = True
+
+    # Cycle 2: the house drew the battery down to 4 kWh, still 20% PV -> 0.8 kWh exportable -> floor 32%, not the stale 40%
+    my_predbat.soc_kw = 4.0
+    my_predbat.restore_export_budget_floor()
+    if my_predbat.export_limits_best[0] != plan_limit or my_predbat.export_window_best[0]["target"] != 10.0:
+        print("ERROR: export_budget floor restore gave {} target {} expected the plan's {} target 10".format(my_predbat.export_limits_best[0], my_predbat.export_window_best[0]["target"], plan_limit))
+        failed = True
+    my_predbat.apply_export_budget_floor()
+    if export_target_of(my_predbat.export_limits_best[0]) != 32 or my_predbat.export_window_best[0]["target"] != 32:
+        print("ERROR: export_budget floor cycle 2 gave {} (window {}) expected 32".format(export_target_of(my_predbat.export_limits_best[0]), my_predbat.export_window_best[0]["target"]))
+        failed = True
+    if my_predbat.export_limits_best[1] != plan_limit:
+        print("ERROR: export_budget floor changed a later window: {}".format(my_predbat.export_limits_best[1]))
+        failed = True
+
+    # A recompute that replaced the floored limit keeps its own one
+    new_limit = pack_export_limit(EXPORT_MODE_TARGET, 60, 1.0)
+    my_predbat.export_limits_best[0] = new_limit
+    my_predbat.export_window_best[0]["target"] = 60.0
+    my_predbat.restore_export_budget_floor()
+    if my_predbat.export_limits_best[0] != new_limit or my_predbat.export_window_best[0]["target"] != 60.0 or my_predbat.export_budget_floor_applied:
+        print("ERROR: export_budget floor restore overwrote a recomputed limit: {} target {}".format(my_predbat.export_limits_best[0], my_predbat.export_window_best[0]["target"]))
+        failed = True
+
+    my_predbat.export_budget_mode = 0
+    my_predbat.export_budget_seed = None
+    return failed
+
+
+def test_measured_floor_house_credit(my_predbat):
+    """export_budget_house_credit lowers the measured floor by the house's expected draw until the next cycle, from the lowest recent load"""
+    from const import EXPORT_MODE_TARGET
+    from utils import pack_export_limit, export_target_of
+    from export_budget import export_budget_house_credit
+
+    failed = False
+    # The helper: pv_origin credits the whole load, pv_equivalent only what PV leaves, both converted to stored kWh
+    # (with plenty exportable and a fast battery the whole cycle's draw is credited)
+    for mode, expect in ((1, 2.4 * 5 / 60 / 0.9), (2, 1.4 * 5 / 60 / 0.9)):
+        got = export_budget_house_credit(mode, 2.4, 1.0, 5, 0.9, 10.0, 100.0)
+        if abs(got - expect) > 1e-9:
+            print("ERROR: export_budget_house_credit mode {} gave {} expected {}".format(mode, got, expect))
+            failed = True
+    if export_budget_house_credit(1, 2.4, 0.0, 0, 0.9, 1.0, 3.6) != 0.0 or export_budget_house_credit(1, -1.0, 0.0, 5, 0.9, 1.0, 3.6) != 0.0:
+        print("ERROR: export_budget_house_credit should be 0 for no time or no load")
+        failed = True
+    # The battery reaches the floor early when the budget is small: 0.05 kWh exportable, house 2.4 kW, battery 3.6 kW ->
+    # 0.05 * 2.4 / 1.2 = 0.1 kWh (draining 0.15 at 3.6 kW takes 2.5 min, the house uses 0.1, 0.05 is exported); nothing
+    # exportable -> no credit; a battery no faster than the house can't export, so the whole draw (0.2) is credited
+    for exportable, battery_kw, expect in ((0.05, 3.6, 0.1), (0.0, 3.6, 0.0), (0.05, 2.4, 0.2), (0.05, 2.0, 0.2)):
+        got = export_budget_house_credit(1, 2.4, 0.0, 5, 1.0, exportable, battery_kw)
+        if abs(got - expect) > 1e-9:
+            print("ERROR: export_budget_house_credit exportable {} battery {} kW gave {} expected {}".format(exportable, battery_kw, got, expect))
+            failed = True
+
+    minutes_now = FIXTURE_MINUTES_NOW
+    my_predbat.minutes_now = minutes_now
+    my_predbat.soc_max = 10.0
+    my_predbat.soc_kw = 5.0
+    my_predbat.battery_loss_discharge = 1.0
+    my_predbat.inverter_loss = 1.0
+    my_predbat.battery_rate_max_discharge = 3.6 / 60.0
+    my_predbat.battery_rate_max_scaling_discharge = 1.0
+    steady = {0: 10.0, 15: 9.4, 30: 8.8}  # 2.4 kW over each of the last two 15 minute spans
+    # credit, mode, seed, load_power W, pv_power W, load_minutes, expected target. pv_origin 20% of 5 kWh -> 1 kWh exportable -> 40%
+    # without credit; 2.4 kW for 5 minutes adds 0.2 kWh -> 38%; the lowest load wins (live 1.2 kW -> 39%, a recent 15 minute span
+    # at 1.2 kW -> 39%); pv_equivalent bucket 1 kWh with 1.2 kW PV credits 1.2 kW -> 39%; no load data -> no credit
+    cases = (
+        (False, 1, (0.0, 0.2), 2400, 0, steady, 40),
+        (True, 1, (0.0, 0.2), 2400, 0, steady, 38),
+        (True, 1, (0.0, 0.2), 1200, 0, steady, 39),
+        (True, 1, (0.0, 0.2), 2400, 0, {0: 10.0, 15: 9.7, 30: 9.1}, 39),
+        (True, 2, (1.0, 0.0), 2400, 1200, steady, 39),
+        (True, 1, (0.0, 0.2), None, 0, {}, 40),
+        # a small budget: 1% PV of 5 kWh = 0.05 kWh -> credit 0.1 (not the cycle's 0.2) -> (5 - 0.15) / 10 = 49%, not 48%
+        (True, 1, (0.0, 0.01), 2400, 0, steady, 49),
+        # nothing exportable: no credit, the floor stays at the SoC (the battery only covers the house)
+        (True, 1, None, 2400, 0, steady, 50),
+        # a house load above the battery's 3.6 kW: the battery can't export, the cycle's whole draw (4 kW x 5 min) is credited
+        (True, 1, (0.0, 0.2), 4000, 0, {0: 10.0, 15: 9.0, 30: 8.0}, 37),
+    )
+    for credit_on, mode, seed, load_power, pv_power, load_minutes, expect in cases:
+        my_predbat.export_budget_house_credit = credit_on
+        my_predbat.export_budget_mode = mode
+        my_predbat.export_budget_seed = seed
+        my_predbat.load_power = load_power
+        my_predbat.pv_power = pv_power
+        my_predbat.load_minutes = dict(load_minutes)
+        my_predbat.export_budget_floor_applied = {}
+        my_predbat.export_window_best = [{"start": minutes_now - 30, "end": minutes_now + 30, "average": 50.0, "target": 10.0}]
+        my_predbat.export_limits_best = [pack_export_limit(EXPORT_MODE_TARGET, 10, 1.0)]
+        my_predbat.apply_export_budget_floor()
+        target = export_target_of(my_predbat.export_limits_best[0])
+        if target != expect:
+            print("ERROR: export_budget house credit {} mode {} load {} W pv {} W gave {} expected {}".format(credit_on, mode, load_power, pv_power, target, expect))
+            failed = True
+    my_predbat.export_budget_house_credit = False
     my_predbat.export_budget_mode = 0
     my_predbat.export_budget_seed = None
     return failed
@@ -774,6 +971,7 @@ def run_export_budget_tests(my_predbat):
     failed |= test_replay()
     failed |= test_replay_skips_counter_glitch()
     failed |= test_replay_measured_soc()
+    failed |= test_replay_meter_ticks()
     from tests.test_kernel_parity import snapshot_scenario_state, restore_scenario_state
 
     state = snapshot_scenario_state(my_predbat)
@@ -807,6 +1005,12 @@ def run_export_budget_tests(my_predbat):
                 "battery_loss_discharge",
                 "inverter_loss",
                 "predict_export_budget",
+                "export_budget_floor_applied",
+                "export_budget_house_credit",
+                "battery_rate_max_discharge",
+                "battery_rate_max_scaling_discharge",
+                "load_power",
+                "pv_power",
             )
         }
         try:
@@ -816,6 +1020,8 @@ def run_export_budget_tests(my_predbat):
             failed |= test_seed_hook_measured_soc(my_predbat)
             failed |= test_publish_sensor(my_predbat)
             failed |= test_measured_floor(my_predbat)
+            failed |= test_measured_floor_follows_soc(my_predbat)
+            failed |= test_measured_floor_house_credit(my_predbat)
             failed |= test_cap_seed_consumers(my_predbat)
         finally:
             for attr, value in saved.items():
