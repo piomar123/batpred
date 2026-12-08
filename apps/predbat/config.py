@@ -478,6 +478,7 @@ CONFIG_ITEMS = [
     {
         "name": "soc_band_low_percent",
         "friendly_name": "SoC band low",
+        "description": "Lower edge of the SoC band, in percent: below it the plan pays a small score penalty, pulling the battery up towards the band.",
         "type": "input_number",
         "min": 0,
         "max": 100,
@@ -490,6 +491,7 @@ CONFIG_ITEMS = [
     {
         "name": "soc_band_high_percent",
         "friendly_name": "SoC band high",
+        "description": "Upper edge of the SoC band, in percent: above it the plan pays a small score penalty, so the battery is not held full for long.",
         "type": "input_number",
         "min": 0,
         "max": 100,
@@ -502,6 +504,7 @@ CONFIG_ITEMS = [
     {
         "name": "soc_band_weight",
         "friendly_name": "SoC band weight",
+        "description": "Strength of the SoC band nudge as a fraction of the import rate per kWh and hour outside the band (0 = off). Score only, never in the cost.",
         "type": "input_number",
         "min": 0,
         "max": 1,
@@ -514,6 +517,7 @@ CONFIG_ITEMS = [
     {
         "name": "soc_band_cheap_only",
         "friendly_name": "SoC band only at the cheapest rate",
+        "description": "Apply the SoC band only while the import rate is the cheapest in the forecast; outside it only the low side counts, scaled by soc_band_peak_scale.",
         "type": "switch",
         "default": False,
         "enable": "expert_mode",
@@ -521,6 +525,7 @@ CONFIG_ITEMS = [
     {
         "name": "soc_band_peak_scale",
         "friendly_name": "SoC band low side scale outside the cheapest rate",
+        "description": "With soc_band_cheap_only, how much the low side of the band counts outside the cheapest rate (0 = not at all), pulling discharge later in the peak.",
         "type": "input_number",
         "min": 0,
         "max": 1,
@@ -533,6 +538,7 @@ CONFIG_ITEMS = [
     {
         "name": "soc_band_margin_hours",
         "friendly_name": "SoC band margin before the cheapest rate",
+        "description": "Hours before the cheapest rate starts in which charge above best_soc_keep costs its value times the band weight, so a hold ends at the floor.",
         "type": "input_number",
         "min": 0,
         "max": 6,
