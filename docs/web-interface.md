@@ -427,7 +427,7 @@ The modern interface includes the Overview, Dashboard, Plan, Charts, Compare, co
 
 Your browser remembers the interface you choose for this Predbat installation. Opening the main address uses that preference. No configuration change or restart is needed. If browser storage is unavailable, the main address uses the classic interface. Existing classic page links continue to work.
 
-On the modern interface's **UI Settings** page, choose a **Default page** under **Interface preferences**. It is saved automatically in your browser, so different browsers or devices can use different pages. The preference survives Predbat upgrades, but clearing browser storage resets it to Dashboard. A direct page link always opens the linked page.
+By default the modern interface reopens the page you last opened in this browser for this Predbat installation (UI Settings and plugin pages are not remembered). To always start on one page instead, open **UI Settings** and choose that page as the **Default page** under **Interface preferences**; choose **Last opened page** to go back to the default. The choice is saved automatically in your browser, so different browsers or devices can use different pages. It survives Predbat upgrades, but clearing browser storage resets it to **Last opened page**, starting on Dashboard. A direct page link always opens the linked page.
 
 ### Read the Dashboard Power Flow diagram
 

@@ -83,7 +83,7 @@ export default function ThemePage({ saved, draft, setDraft, dirty, error, confli
     <header><h1>UI Settings</h1><p>Customise the interface, its appearance and battery colour ranges.</p></header>
     <section className="theme-section"><h2>Interface preferences</h2>
       <label htmlFor="default-page">Default page</label>
-      <p id="default-page-description">Select the page displayed when opening Predbat. This preference is saved automatically in this browser.</p>
+      <p id="default-page-description">Select the page displayed when opening Predbat. Last opened page returns to the page you used most recently; choose a fixed page to always start there. This preference is saved automatically in this browser.</p>
       <select id="default-page" aria-describedby="default-page-description" value={defaultPage} onChange={event => onDefaultPageChange(event.target.value)}>
         {defaultPageOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
       </select>
