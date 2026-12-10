@@ -433,3 +433,17 @@ test('phone layout hides action labels by class, so layered icons and split badg
   assert.match(css, /\.plan-table \.plan-action-label \{[^}]*clip: rect\(0, 0, 0, 0\)/)
   assert.doesNotMatch(css, /\.plan-action > span:first-of-type/)
 })
+
+test('a past slot opens a read-only explanation instead of being disabled', () => {
+  const html = renderPlanTable(false, {
+    ...plan,
+    rows: [
+      { ...row, time: '2020-01-01T12:00:00Z', reasons: [{ code: 'status_warning', params: { warnings: 'Error: Inverter offline' } }] },
+      { ...row, time: '2020-01-01T12:30:00Z' },
+      { ...row, time: '2099-01-01T12:00:00Z' }
+    ]
+  })
+  assert.match(html, /aria-haspopup="dialog"/)
+  assert.match(html, /aria-haspopup="menu"/)
+  assert.doesNotMatch(html, /aria-disabled="true"[^>]*plan-action|plan-action[^>]*aria-disabled="true"/)
+})
