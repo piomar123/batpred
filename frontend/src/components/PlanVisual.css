@@ -141,6 +141,48 @@
   font-size: 0.75rem;
 }
 
+.plan-timeline-detail-heading > .plan-timeline-detail-nav {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: row;
+  gap: 0.25rem;
+  margin-left: auto;
+}
+
+.plan-timeline-detail-nav button {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (hover: hover) {
+  .plan-timeline-detail-nav button:hover:not(:disabled) {
+    background: color-mix(in srgb, currentColor 10%, transparent);
+  }
+}
+
+.plan-timeline-detail-nav button:active:not(:disabled) {
+  background: color-mix(in srgb, currentColor 15%, transparent);
+}
+
+.plan-timeline-detail-nav button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.plan-timeline-detail-nav button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 .plan-timeline-detail-values {
   display: flex;
   flex-wrap: wrap;
