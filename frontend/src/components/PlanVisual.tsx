@@ -17,7 +17,7 @@ import {
   faWater
 } from '@fortawesome/free-solid-svg-icons'
 
-import type { Plan } from '../types/plan'
+import type { Plan, PlanReason } from '../types/plan'
 import { resolveCurrencySymbols } from '../utils/currency'
 import { getEffectivePlanState, hasCarHoldBeforeExport, getSocColour } from '../utils/plan'
 
@@ -422,6 +422,93 @@ function parseTargetSoc(value: string | number | null | undefined): number | nul
 }
 
 /*
+ * Reason codes Predbat gives a slot whose export starts partway through it:
+ * the battery follows demand until `split_time`, then exports. The row's
+ * `state` holds only the export, so without these the export would appear
+ * to start at the beginning of the slot.
+ */
+const DEMAND_BEFORE_EXPORT_CODES = new Set([
+  'demand_before_export_rising',
+  'demand_before_export_falling',
+  'demand_before_export_steady'
+])
+
+/*
+ * One part of a plan row on the timeline. A row is normally one piece; a
+ * row whose export starts partway through becomes a demand piece and an
+ * export piece, split at that time. `fraction` is the share of the row's
+ * duration, used to divide its per-slot totals between the two pieces.
+ */
+type TimelinePiece = {
+  rowIndex: number
+  start: number
+  end: number
+  action: TimelineAction
+  fraction: number
+  // False for the demand part of a split row: the row's target belongs to its export.
+  hasTarget: boolean
+  reason?: PlanReason
+}
+
+/*
+ * Time at which a split slot's export starts, from the HH:MM `split_time`
+ * of its demand-before-export reason. Taken as an offset from the row's own
+ * clock time, so the result does not depend on the browser's time zone.
+ * Returns null unless the time falls strictly inside the row.
+ */
+function getSplitTime(row: PlanRow, rowStart: number, rowEnd: number, reason: PlanReason): number | null {
+  const split = /^(\d{1,2}):(\d{2})$/.exec(String(reason.params?.split_time ?? ''))
+  const rowClock = /T(\d{2}):(\d{2})/.exec(row.time)
+
+  if (!split || !rowClock) {
+    return null
+  }
+
+  const offsetMinutes =
+    (Number(split[1]) * 60 + Number(split[2]) - (Number(rowClock[1]) * 60 + Number(rowClock[2])) + 1440) % 1440
+
+  const splitTime = rowStart + offsetMinutes * 60 * 1000
+
+  return splitTime > rowStart && splitTime < rowEnd ? splitTime : null
+}
+
+function buildTimelinePieces(rows: PlanRow[], slotDuration: number): TimelinePiece[] {
+  return rows.flatMap((row, rowIndex) => {
+    const start = new Date(row.time).getTime()
+
+    const end = rowIndex < rows.length - 1 ? new Date(rows[rowIndex + 1].time).getTime() : start + slotDuration
+
+    const action = getTimelineActionForRow(row)
+
+    const splitReason =
+      action === 'export' || action === 'hold-export' || action === 'freeze-export'
+        ? row.reasons?.find((reason) => DEMAND_BEFORE_EXPORT_CODES.has(reason.code))
+        : undefined
+
+    const splitTime = splitReason ? getSplitTime(row, start, end, splitReason) : null
+
+    if (!splitReason || splitTime === null) {
+      return [{ rowIndex, start, end, action, fraction: 1, hasTarget: true, reason: row.reasons?.[0] }]
+    }
+
+    const before = (splitTime - start) / (end - start)
+
+    return [
+      { rowIndex, start, end: splitTime, action: 'demand', fraction: before, hasTarget: false, reason: splitReason },
+      {
+        rowIndex,
+        start: splitTime,
+        end,
+        action,
+        fraction: 1 - before,
+        hasTarget: true,
+        reason: row.reasons?.find((reason) => reason !== splitReason)
+      }
+    ]
+  })
+}
+
+/*
  * Convert the detailed half-hour rows into meaningful
  * user-facing events.
  */
@@ -436,19 +523,27 @@ function buildTimelineEvents(
     return []
   }
 
+  const pieces = buildTimelinePieces(rows, slotDuration)
+
+  // Each row carries the SOC at its start; a split point lies on the straight line the SOC chart draws.
+  const socPoints = buildSocPoints(plan, pieces[pieces.length - 1].end)
+
   const events: TimelineEvent[] = []
 
-  let startIndex = 0
+  let startPiece = 0
 
-  let currentAction = getTimelineActionForRow(rows[0])
+  let currentAction = pieces[0].action
 
-  let currentRateEventType = getRateEventType(rows[0])
+  let currentRateEventType = getRateEventType(rows[pieces[0].rowIndex])
 
-  function addEvent(endIndex: number) {
-    const eventRows = rows.slice(startIndex, endIndex + 1)
+  function addEvent(endPiece: number) {
+    const eventPieces = pieces.slice(startPiece, endPiece + 1)
 
-    const targetSocValues = eventRows
-      .map((row) => parseTargetSoc(row.state_target))
+    const eventRows = eventPieces.map((piece) => rows[piece.rowIndex])
+
+    const targetSocValues = eventPieces
+      .filter((piece) => piece.hasTarget)
+      .map((piece) => parseTargetSoc(rows[piece.rowIndex].state_target))
       .filter((value): value is number => value !== null)
 
     const targetSocStart = targetSocValues.length > 0 ? targetSocValues[0] : null
@@ -456,19 +551,19 @@ function buildTimelineEvents(
     const targetSocEnd =
       targetSocValues.length > 0 ? targetSocValues[targetSocValues.length - 1] : null
 
-    const first = eventRows[0]
+    const firstPiece = eventPieces[0]
 
-    const last = eventRows[eventRows.length - 1]
+    const lastPiece = eventPieces[eventPieces.length - 1]
 
-    const start = new Date(first.time)
+    const first = rows[firstPiece.rowIndex]
 
-    const end =
-      endIndex < rows.length - 1
-        ? new Date(rows[endIndex + 1].time)
-        : new Date(new Date(last.time).getTime() + slotDuration)
+    const start = new Date(firstPiece.start)
 
-    const targets = eventRows
-      .map((row) => parseTarget(row.state_target))
+    const end = new Date(lastPiece.end)
+
+    const targets = eventPieces
+      .filter((piece) => piece.hasTarget)
+      .map((piece) => parseTarget(rows[piece.rowIndex].state_target))
       .filter((target): target is number => target !== null)
 
     /*
@@ -487,14 +582,18 @@ function buildTimelineEvents(
       .map((row) => row.carbon_intensity)
       .filter((value): value is number => value !== undefined)
 
-    const carbonChange = eventRows.reduce((total, row) => total + (row.carbon_change ?? 0), 0)
+    // Per-slot totals; a split slot's are shared between its two parts by duration.
+    const sumOver = (value: (row: PlanRow) => number | undefined) =>
+      eventPieces.reduce((total, piece) => total + (value(rows[piece.rowIndex]) ?? 0) * piece.fraction, 0)
 
-    const carCharging = eventRows.reduce((total, row) => total + (row.car_charging ?? 0), 0)
+    const carbonChange = sumOver((row) => row.carbon_change)
+
+    const carCharging = sumOver((row) => row.car_charging)
 
     // Each timeline event can cover several plan slots. pv_forecast is the
     // energy forecast for one slot, so summing it gives the useful total for
     // the selected action window.
-    const solarGeneration = eventRows.reduce((total, row) => total + (row.pv_forecast ?? 0), 0)
+    const solarGeneration = sumOver((row) => row.pv_forecast)
 
     /*
      * Use the first reason as the event explanation.
@@ -503,7 +602,7 @@ function buildTimelineEvents(
      * action window. Internal state changes later in the
      * same window remain intentionally hidden here.
      */
-    const reason = first.reasons?.[0]
+    const reason = firstPiece.reason
 
     let explanation: string | undefined
 
@@ -531,21 +630,21 @@ function buildTimelineEvents(
     }
 
     events.push({
-      id: `${first.time}-${currentAction}`,
+      id: `${start.toISOString()}-${currentAction}`,
 
       action: currentAction,
 
-      startIndex,
+      startIndex: firstPiece.rowIndex,
 
-      endIndex,
+      endIndex: lastPiece.rowIndex,
 
       start,
 
       end,
 
-      startSoc: first.soc_percent,
+      startSoc: interpolateSoc(socPoints, firstPiece.start),
 
-      endSoc: rows[endIndex + 1]?.soc_percent ?? plan.totals?.soc_percent ?? last.soc_percent,
+      endSoc: interpolateSoc(socPoints, lastPiece.end),
 
       targetSocStart,
       targetSocEnd,
@@ -578,15 +677,15 @@ function buildTimelineEvents(
     })
   }
 
-  for (let index = 1; index < rows.length; index += 1) {
-    const action = getTimelineActionForRow(rows[index])
+  for (let index = 1; index < pieces.length; index += 1) {
+    const action = pieces[index].action
 
-    const rateEventType = getRateEventType(rows[index])
+    const rateEventType = getRateEventType(rows[pieces[index].rowIndex])
 
     if (action !== currentAction || rateEventType !== currentRateEventType) {
       addEvent(index - 1)
 
-      startIndex = index
+      startPiece = index
 
       currentAction = action
 
@@ -594,7 +693,7 @@ function buildTimelineEvents(
     }
   }
 
-  addEvent(rows.length - 1)
+  addEvent(pieces.length - 1)
 
   return events
 }
