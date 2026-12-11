@@ -271,3 +271,41 @@ test('timeline merges the pre-export part of a split slot into a preceding deman
     ['demand', '2026-12-11T17:00:00.000Z', '2026-12-11T17:30:00.000Z']
   ])
 })
+
+test('a touch selects a short action next to it rather than the wide action under the finger', () => {
+  const spans = [
+    { id: 'demand', startX: 0, endX: 300 },
+    { id: 'export', startX: 300, endX: 304 },
+    { id: 'evening', startX: 304, endX: 700 }
+  ]
+
+  // 15 px left of the 4 px export, on the demand block.
+  assert.equal(module.exports.pickTappedEvent(spans, 287), 'export')
+  // Inside the export itself.
+  assert.equal(module.exports.pickTappedEvent(spans, 302), 'export')
+  // Too far from it: the block under the finger.
+  assert.equal(module.exports.pickTappedEvent(spans, 270), 'demand')
+  assert.equal(module.exports.pickTappedEvent(spans, 330), 'evening')
+})
+
+test('a touch between two short actions selects the nearer one', () => {
+  const spans = [
+    { id: 'a', startX: 100, endX: 106 },
+    { id: 'b', startX: 106, endX: 130 },
+    { id: 'c', startX: 130, endX: 400 }
+  ]
+
+  assert.equal(module.exports.pickTappedEvent(spans, 108), 'a')
+  assert.equal(module.exports.pickTappedEvent(spans, 115), 'b')
+  assert.equal(module.exports.pickTappedEvent(spans, 200), 'c')
+})
+
+test('previous and next step through actions and stop at the ends', () => {
+  const events = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
+
+  assert.equal(module.exports.getAdjacentEventId(events, 'b', -1), 'a')
+  assert.equal(module.exports.getAdjacentEventId(events, 'b', 1), 'c')
+  assert.equal(module.exports.getAdjacentEventId(events, 'a', -1), null)
+  assert.equal(module.exports.getAdjacentEventId(events, 'c', 1), null)
+  assert.equal(module.exports.getAdjacentEventId(events, 'missing', 1), null)
+})
