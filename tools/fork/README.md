@@ -13,6 +13,7 @@ This fork carries changes that aren't in upstream Predbat yet. They're kept as o
 | Charge/discharge power deadband 2% instead of 5%, so low-power targets on a ~3.5 kW battery are written | fork-only | - |
 | Predheat two-zone mode: a second zone with its own thermostat, heat loss and emitters, for heat pumps serving two zones | fork-only | `predheat: two_zone` |
 | A target export window that has reached its target holds as Freeze Export instead of Demand, so PV can't charge the battery over the target and set off a full-power export back down to it | not offered yet | `export_hold_freeze` |
+| Modern UI: default page setting (upstream #6615, someone else's open PR) with a "Last opened page" option; a partial-slot export starts at its split time on the Plan Timeline; short timeline actions are reachable on touch screens, with previous/next buttons | [#6615](https://github.com/springfall2008/batpred/pull/6615) / not offered yet | - |
 | History view and savings baseline: yesterday's minutes the rate source didn't supply (e.g. a `raw_today`/`raw_tomorrow` sensor) are priced from the recorded `predbat.rates` / `predbat.rates_export`, not from a copy of today's rates | not offered yet | - |
 
 The kernel binaries (`apps/predbat/prediction_kernel_lib_*.so`, all six platforms) are rebuilt for this combination with local ABI/parity numbers, so an upstream binary is never loaded against it.
@@ -43,6 +44,8 @@ The kernel needs zig 0.16.0, the version upstream's CI pins, on the machine that
 The script resets `patched` (in the worktree `.worktrees/patched`) to the base, then merges each branch from `branches.txt` with `--no-ff`, then `fork-glue`. Then it gives the kernel local ABI/parity numbers (1000 + upstream's) and rebuilds the six kernel binaries with zig. Last, it runs the full unit test suite and the kernel parity check. `git log --first-parent patched` shows one merge per branch.
 
 - **Conflicts** between branches are replayed by `git rerere` (enabled by the script; the resolutions live in this clone's `.git/rr-cache`). A new conflict stops the script: resolve it in `.worktrees/patched`, `git commit`, and run the script again.
+- **Modern UI bundle:** UI branches carry only `frontend/` sources, no rebuilt `apps/predbat/predbat_ui*` (those would conflict). When the combination changes `frontend/`, the script runs `npm ci`, the frontend tests and `npm run build`, and commits the bundle.
+- **Commit trailer:** `TRAILER="Co-Authored-By: ..." tools/fork/rebuild.sh ...` appends it to every merge and generated commit, for a commit hook that requires one.
 - **Kernel binaries** are never merged; either side is taken and all six are rebuilt.
 - **Base:** upstream `main` by default. `--base v9.4.0` works only when every branch is based at or before that tag; the script refuses otherwise, because merging a newer branch would also bring in the upstream commits between the tag and the branch's base.
 - **Tests** need `coverage/venv` in `.worktrees/patched` (a symlink to an existing venv is fine).

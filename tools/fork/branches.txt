@@ -9,3 +9,6 @@ feat/predheat-two-zone              fork-only, Predheat two-zone mode
 feat/export-hold-freeze             not yet offered upstream
 fix/history-yesterday-recorded-rates  upstream issue/PR not opened yet
 feat/soc-band                       fork-only for now (two-sided score-only SoC band; spec in home-assistant-raspberry4 2026-11-29)
+feat/modern-ui-remember-page        modern UI: upstream springfall2008/batpred#6615 (default page) + "Last opened page"; drop once #6615 merges
+fix/modern-ui-partial-export-slot   modern UI: a partial-slot export starts at its split time on the Plan Timeline; not offered yet
+feat/modern-ui-timeline-small-targets  modern UI: short Plan Timeline actions reachable on touch screens; not offered yet
