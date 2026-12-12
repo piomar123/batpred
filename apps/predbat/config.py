@@ -2983,6 +2983,12 @@ APPS_SCHEMA = {
         "max": 1440,
         "description": "Length in minutes of the wall-clock windows in which import and export are netted before billing (e.g. 60 for hourly net billing). 0 turns netting off.",
     },
+    "export_budget_mode": {
+        "type": "string|boolean",
+        "allowed": ["off", "pv_origin", "pv_equivalent"],
+        "description": "Limits battery export to energy the PV produced: off (default), pv_origin (only the PV part of the stored energy may be exported) or pv_equivalent (exports up to a credit of the PV that charged the battery).",
+    },
+    "export_budget_cap_kwh": {"type": "float", "zero": True, "description": "Caps the stored PV energy, in kWh, that the export budget counts as exportable (default the battery size)."},
     "log_count": {"type": "integer", "min": 2, "max": 100, "description": "Number of log files to retain, including the current predbat.log. Older rotated logs are deleted after this limit."},
     "ha_url": {"type": "string", "empty": False, "description": "Base URL of the Home Assistant instance used when Predbat runs outside the add-on environment."},
     "ha_key": {"type": "string", "empty": False, "description": "Home Assistant long-lived access token used to read entities and call services when Predbat connects remotely."},
