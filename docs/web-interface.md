@@ -427,6 +427,8 @@ The modern interface includes the Overview, Dashboard, Plan, Charts, Compare, co
 
 Your browser remembers the interface you choose for this Predbat installation. Opening the main address uses that preference. No configuration change or restart is needed. If browser storage is unavailable, the main address uses the classic interface. Existing classic page links continue to work.
 
+By default the modern interface reopens the page you last opened in this browser for this Predbat installation (UI Settings and plugin pages are not remembered). To always start on one page instead, open **UI Settings** and choose that page as the **Default page** under **Interface preferences**; choose **Last opened page** to go back to the default. The choice is saved automatically in your browser, so different browsers or devices can use different pages. It survives Predbat upgrades, but clearing browser storage resets it to **Last opened page**, starting on Dashboard. A direct page link always opens the linked page.
+
 ### Read the Dashboard Power Flow diagram
 
 **Home** excludes EV charging in both [charger wiring configurations](car-charging.md). With `switch.predbat_car_energy_reported_load` on, the diagram connects **Car** to **Home** and deducts charging power from the measured house load. With the switch off, it connects **Car** to **Grid** and uses the measured house load unchanged.
@@ -515,7 +517,7 @@ The modern `apps.yaml` editor validates these settings and suggests entity IDs f
 
 ### Customise the Overview house
 
-You can replace the house artwork on Overview from the modern interface's **Theme** page. Custom images and line positions are saved with Predbat, shared between browsers and retained when Predbat is upgraded.
+You can replace the house artwork on Overview from the modern interface's **UI Settings** page. Custom images and line positions are saved with Predbat, shared between browsers and retained when Predbat is upgraded.
 
 Predbat stores the original PNG or WebP files and `positions.json` in `<config_root>/customisation/house/` (typically `/config/customisation/house/` on Home Assistant). Include this folder in backups.
 
