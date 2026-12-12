@@ -1,0 +1,14 @@
+# Branches merged into the fork's `patched` branch, in this order, by tools/fork/rebuild.sh.
+# One branch per line, as named on the fork remote; the rest of the line is a note.
+# Delete a line once its upstream PR is merged.
+feat/net-settlement-window          springfall2008/batpred#5429
+local/rate-deadband-2pct            fork-only, never offered upstream
+pr/export-energy-budget             springfall2008/batpred#5538
+fix/export-budget-window-floor      on trial on the Pi, then into #5538 (based on pr/export-energy-budget, rebased 2026-12-05)
+feat/predheat-two-zone              fork-only, Predheat two-zone mode
+feat/export-hold-freeze             not yet offered upstream
+fix/history-yesterday-recorded-rates  upstream issue/PR not opened yet
+feat/soc-band                       fork-only for now (two-sided score-only SoC band; spec in home-assistant-raspberry4 2026-11-29)
+feat/modern-ui-remember-page        modern UI: upstream springfall2008/batpred#6615 (default page) + "Last opened page"; drop once #6615 merges
+fix/modern-ui-partial-export-slot   modern UI: a partial-slot export starts at its split time on the Plan Timeline; not offered yet
+feat/modern-ui-timeline-small-targets  modern UI (based on fix/modern-ui-partial-export-slot): short Plan Timeline actions reachable on touch screens; not offered yet
