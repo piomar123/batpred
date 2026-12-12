@@ -3062,6 +3062,7 @@ APPS_SCHEMA = {
     "charge_rate": {"type": "sensor_list", "sensor_type": "float", "modify": True, "entries": "num_inverters", "description": "Writable Home Assistant number entity for each inverter's battery charge-rate limit."},
     "discharge_rate": {"type": "sensor_list", "sensor_type": "float", "modify": True, "entries": "num_inverters", "description": "Writable Home Assistant number entity for each inverter's battery discharge-rate limit."},
     "battery_power": {"type": "sensor_list", "sensor_type": "float", "entries": "num_inverters", "description": "Live battery power sensor for each inverter. Predbat uses its sign and magnitude to determine charging or discharging power."},
+    "export_hold_freeze": {"type": "boolean", "description": "When a target export window reaches its target, hold it as Freeze Export instead of Demand, so PV cannot charge the battery above the target."},
     "battery_size_power": {
         "type": "sensor_list",
         "sensor_type": "float",
