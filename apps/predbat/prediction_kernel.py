@@ -42,7 +42,7 @@ from utils import net_settlement_seed_from, in_car_slot, in_iboost_slot
 # ABI 16: the SoC band fields after best_soc_keep_weight.
 # ABI 17: the SoC band margin flags (soc_band_margin, one int32 per step) after soc_band_peak_scale.
 # Fork combination of the branches above: ABI 17.
-KERNEL_ABI_VERSION = 17
+KERNEL_ABI_VERSION = 1017
 # Parity 22 (car cancel branch): an export over a cancellable car slot cancels it - car load off, buy-back penalty, dispatch rate reverted -
 # merged with main's parity 20. Parity 23 (main): the battery rate grids. Parity 24: both.
 # Parity 25: a Powerwall hold in the 81-96% band charges its grid top-up losses to metric_keep (#6423).
@@ -53,7 +53,7 @@ KERNEL_ABI_VERSION = 17
 # Parity 26: the SoC band in metric_keep.
 # Parity 27: the SoC band margin before the cheapest rate.
 # Fork combination of the branches above: parity 28.
-KERNEL_PARITY_REVISION = 28
+KERNEL_PARITY_REVISION = 1028
 
 # Maximum number of cars supported by the kernel (PK_MAX_CARS in prediction_kernel.cpp)
 KERNEL_MAX_CARS = PREDBAT_MAX_CARS
