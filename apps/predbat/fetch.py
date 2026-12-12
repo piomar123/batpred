@@ -4004,6 +4004,16 @@ class Fetch:
         self.low_rates = self.low_rates_tariff
         self.log("Low Import rate found rates in range {}{} to {}{}".format(lowest, curr, highest, curr))
 
+        # With the SoC band on, the plan also gets the most expensive rate in automatic mode: a charge window
+        # there is how it holds the battery (freeze charge) through a flat-priced peak, which the band asks for.
+        # Without it a hold in the peak was only possible on days when an export price beat the peak import.
+        plan_threshold = self.rate_import_cost_threshold
+        if self.rate_low_threshold == 0 and getattr(self, "soc_band_weight", 0) > 0:
+            plan_threshold = max(plan_threshold, getattr(self, "rate_import_tariff_max", self.rate_max) + 0.1)
+            if plan_threshold > self.rate_import_cost_threshold:
+                self.low_rates, _, _ = self.rate_scan_window(self.rate_import, 5, plan_threshold, False, alt_rates=alt_rates, pv_light_dark=pv_light_dark)
+                self.log("Low Import rate: SoC band on, {} window(s) offered to the plan up to {}{}".format(len(self.low_rates), dp2(plan_threshold), curr))
+
         event_start = self.rate_import_pre_event_end
         if event_start is not None and self.rate_import_pre_event_threshold > self.rate_import_cost_threshold:
             # Windows are scanned on a 5 minute grid from midnight, so the split is made at the grid step the event starts in.
@@ -4013,7 +4023,7 @@ class Fetch:
             before_event = {minute: rate for minute, rate in self.rate_import.items() if minute < cut}
             pre_event, _, _ = self.rate_scan_window(before_event, 5, self.rate_import_pre_event_threshold, False, alt_rates=alt_rates, pv_light_dark=pv_light_dark)
             if pre_event:
-                after_event, _, _ = self.rate_scan_window(self.rate_import, 5, self.rate_import_cost_threshold, False, alt_rates=alt_rates, pv_light_dark=pv_light_dark, start_minute=cut)
+                after_event, _, _ = self.rate_scan_window(self.rate_import, 5, plan_threshold, False, alt_rates=alt_rates, pv_light_dark=pv_light_dark, start_minute=cut)
                 self.low_rates = pre_event + after_event
                 self.log("Low Import rate: {} windows offered for charging ahead of the event at {}".format(len(pre_event), self.time_abs_str(event_start)))
 
@@ -5355,6 +5365,12 @@ class Fetch:
         self.best_soc_max = self.get_arg("best_soc_max")
         self.best_soc_keep = self.get_arg("best_soc_keep")
         self.best_soc_keep_weight = self.get_arg("best_soc_keep_weight")
+        self.soc_band_low_percent = self.get_arg("soc_band_low_percent")
+        self.soc_band_high_percent = self.get_arg("soc_band_high_percent")
+        self.soc_band_weight = self.get_arg("soc_band_weight")
+        self.soc_band_cheap_only = self.get_arg("soc_band_cheap_only")
+        self.soc_band_peak_scale = self.get_arg("soc_band_peak_scale")
+        self.soc_band_margin_hours = self.get_arg("soc_band_margin_hours")
         self.set_soc_minutes = self.plan_interval_minutes
         self.set_window_minutes = self.plan_interval_minutes
         self.inverter_set_charge_before = self.get_arg("inverter_set_charge_before")

@@ -71,7 +71,10 @@
 // ABI 16: PkContext gained metric_net_settlement_window and the net_seed_* fields at the end.
 // ABI 16: PkContext gained export_budget_mode, export_budget_cap and the export budget seed at the end.
 // ABI 16: PkContext::export_hold_freeze, appended.
-#define PK_ABI_VERSION 16
+// ABI 16: PkContext gained the SoC band fields (soc_band_low to soc_band_peak_scale) after best_soc_keep_weight.
+// ABI 17: PkContext gained soc_band_margin (one int32 flag per step) after soc_band_peak_scale.
+// Fork combination of the branches above: ABI 17.
+#define PK_ABI_VERSION 17
 #define PK_CURVE_WIDTH 103 // a rate grid curve row: 101 SoC percents, the rated rate, then the absolute temperature cap
 // Parity 14: the explicit (mode, target, power) fields replace the packed double throughout the hot
 // loop (see the ABI 6 note); the floor a target exports to now reads the target field, matching
@@ -109,7 +112,10 @@
 // seed and after every step, so a battery bigger than the export allowance stores the rest as grid.
 // Parity 26: with export_hold_freeze, a target export window that is not force exporting (at/below its
 // target) is modelled as Freeze Export - no charging - instead of Demand.
-#define PK_PARITY_REVISION 27
+// Parity 26: the SoC band adds its score-only nudge to metric_keep (prediction.py, after the keep floor).
+// Parity 27: in the SoC band margin before the cheapest rate, every kWh above best_soc_keep costs instead of the band.
+// Fork combination of the branches above: parity 28.
+#define PK_PARITY_REVISION 28
 #define PK_MAX_CARS 8
 #define PK_CANCEL_MAX_SLOTS 64 // Must equal car_cancel.py CAR_CANCEL_MAX_SLOTS (it sizes PkContext's cancel arrays), so a change to either needs an ABI bump - the cancelled set is a 64-bit mask
 #define PK_RUN_EVERY 5 // const.py RUN_EVERY
@@ -424,6 +430,13 @@ struct PkContext {
     double best_soc_min;
     double best_soc_keep;
     double best_soc_keep_weight;
+    double soc_band_low;
+    double soc_band_high;
+    double soc_band_weight;
+    int32_t soc_band_cheap_only;
+    double soc_band_rate_min;
+    double soc_band_peak_scale;
+    const int32_t *soc_band_margin; // 1 at a step inside the SoC band margin before the cheapest rate (prediction.py soc_band_margin_steps)
     double battery_loss;
     double battery_loss_discharge;
     double inverter_loss;
@@ -662,6 +675,7 @@ static PkScratch &thread_scratch()
 // Deep-copied context storage so Python-side buffers can be freed after create
 struct ContextStore {
     std::vector<double> rate_import, rate_export, alert_keep, alert_keep_max;
+    std::vector<int32_t> soc_band_margin;
     std::vector<double> pv, load, pv10, load10, pv90, load90;
     std::vector<int32_t> charge_curve_row, discharge_curve_row;
     std::vector<int32_t> io_flag;
@@ -874,6 +888,7 @@ int64_t pk_context_create(const PkContext *in)
     store->rate_export.assign(in->rate_export, in->rate_export + n);
     store->alert_keep.assign(in->alert_keep, in->alert_keep + n);
     store->alert_keep_max.assign(in->alert_keep_max, in->alert_keep_max + n);
+    store->soc_band_margin.assign(in->soc_band_margin, in->soc_band_margin + n);
     store->pv.assign(in->pv, in->pv + n);
     store->load.assign(in->load, in->load + n);
     store->pv10.assign(in->pv10, in->pv10 + n);
@@ -910,6 +925,7 @@ int64_t pk_context_create(const PkContext *in)
     store->ctx.rate_export = store->rate_export.data();
     store->ctx.alert_keep = store->alert_keep.data();
     store->ctx.alert_keep_max = store->alert_keep_max.data();
+    store->ctx.soc_band_margin = store->soc_band_margin.data();
     store->ctx.pv = store->pv.data();
     store->ctx.load = store->load.data();
     store->ctx.pv10 = store->pv10.data();
@@ -1882,6 +1898,21 @@ static int32_t pk_run_one(const ContextStore *store, const PkScenario *s, PkResu
             // A manual or alert floor still costs something to miss at a free or negative rate (#5162)
             const double keep_rate = (alert_keep > 0) ? std::max(import_rate, PK_KEEP_TARGET_MIN_RATE) : import_rate;
             metric_keep += (best_soc_keep - soc) * keep_rate * keep_minute_scaling * step / 60.0;
+        }
+
+        // SoC band - mirrors prediction.py's block after the keep floor: score only, no four hour fade in. In the
+        // margin before the cheapest rate every kWh above best_soc_keep costs instead of the band
+        if (c->soc_band_weight > 0) {
+            const bool band_cheap = !c->soc_band_cheap_only || import_rate <= c->soc_band_rate_min + 0.01;
+            if (c->soc_band_margin[k]) {
+                if (soc > best_soc_keep) {
+                    metric_keep += (soc - best_soc_keep) * std::max(import_rate, 1.0) * c->soc_band_weight * step / 60.0;
+                }
+            } else if (soc < c->soc_band_low) {
+                metric_keep += (c->soc_band_low - soc) * std::max(import_rate, 1.0) * c->soc_band_weight * (band_cheap ? 1.0 : c->soc_band_peak_scale) * step / 60.0;
+            } else if (soc > c->soc_band_high && band_cheap) {
+                metric_keep += (soc - c->soc_band_high) * std::max(import_rate, 1.0) * c->soc_band_weight * step / 60.0;
+            }
         }
 
         // Metric keep max - pretend the excess above the ceiling should have been exported instead
