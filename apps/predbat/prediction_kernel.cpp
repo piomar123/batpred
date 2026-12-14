@@ -74,7 +74,8 @@
 // ABI 16: PkContext gained the SoC band fields (soc_band_low to soc_band_peak_scale) after best_soc_keep_weight.
 // ABI 17: PkContext gained soc_band_margin (one int32 flag per step) after soc_band_peak_scale.
 // Fork combination of the branches above: ABI 17.
-#define PK_ABI_VERSION 17
+// Fork (tools/fork/rebuild.sh): local ABI 1017 = 1000 + 17 for this combination of branches.
+#define PK_ABI_VERSION 1017
 #define PK_CURVE_WIDTH 103 // a rate grid curve row: 101 SoC percents, the rated rate, then the absolute temperature cap
 // Parity 14: the explicit (mode, target, power) fields replace the packed double throughout the hot
 // loop (see the ABI 6 note); the floor a target exports to now reads the target field, matching
@@ -115,7 +116,8 @@
 // Parity 26: the SoC band adds its score-only nudge to metric_keep (prediction.py, after the keep floor).
 // Parity 27: in the SoC band margin before the cheapest rate, every kWh above best_soc_keep costs instead of the band.
 // Fork combination of the branches above: parity 28.
-#define PK_PARITY_REVISION 28
+// Fork (tools/fork/rebuild.sh): local parity 1028 = 1000 + 28.
+#define PK_PARITY_REVISION 1028
 #define PK_MAX_CARS 8
 #define PK_CANCEL_MAX_SLOTS 64 // Must equal car_cancel.py CAR_CANCEL_MAX_SLOTS (it sizes PkContext's cancel arrays), so a change to either needs an ABI bump - the cancelled set is a 64-bit mask
 #define PK_RUN_EVERY 5 // const.py RUN_EVERY
