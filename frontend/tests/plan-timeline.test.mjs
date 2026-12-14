@@ -218,3 +218,56 @@ test('event tooltips use SOC at both actual boundaries, including a short first 
   assert.equal(last.startSoc, 28)
   assert.equal(last.endSoc, 0)
 })
+
+test('timeline starts an export at its split time when it begins partway through a slot', () => {
+  const plan = {
+    currency_symbols: ['£', 'p'],
+    reason_templates: { demand_before_export_falling: 'Until {split_time}, falling.', export_high_rate: 'Export to {target_percent}%.' },
+    totals: { soc_percent: 60 },
+    rows: [
+      {
+        time: '2026-12-11T17:35:00+01:00', state: 'Exp', state_target: '70', soc_percent: 90, import_rate: 20, export_rate: 30, pv_forecast: 0.3,
+        reasons: [{ code: 'demand_before_export_falling', params: { split_time: '17:50' } }, { code: 'export_high_rate', params: {} }]
+      },
+      { time: '2026-12-11T18:00:00+01:00', state: 'Exp', state_target: '70', soc_percent: 80, import_rate: 20, export_rate: 30, pv_forecast: 0, reasons: [{ code: 'export_high_rate', params: {} }] },
+      { time: '2026-12-11T18:30:00+01:00', state: 'Demand', state_target: '', soc_percent: 70, import_rate: 20, export_rate: 10, pv_forecast: 0, reasons: [] }
+    ]
+  }
+
+  const [demand, exportEvent, after] = module.exports.buildTimelineEvents(plan, 30 * 60 * 1000)
+
+  assert.equal(demand.action, 'demand')
+  assert.equal(demand.start.getTime(), Date.parse('2026-12-11T17:35:00+01:00'))
+  assert.equal(demand.end.getTime(), Date.parse('2026-12-11T17:50:00+01:00'))
+  assert.equal(demand.startSoc, 90)
+  assert.equal(demand.target, null)
+  assert.equal(demand.explanation, 'Until 17:50, falling.')
+  assert.equal(exportEvent.action, 'export')
+  assert.equal(exportEvent.start.getTime(), Date.parse('2026-12-11T17:50:00+01:00'))
+  assert.equal(exportEvent.end.getTime(), Date.parse('2026-12-11T18:30:00+01:00'))
+  assert.equal(exportEvent.startSoc, demand.endSoc)
+  assert.equal(exportEvent.endSoc, 70)
+  assert.equal(exportEvent.target, 70)
+  assert.equal(exportEvent.explanation, 'Export to 70%.')
+  assert.ok(Math.abs(demand.solarGeneration + exportEvent.solarGeneration - 0.3) < 1e-9)
+  assert.equal(after.action, 'demand')
+})
+
+test('timeline merges the pre-export part of a split slot into a preceding demand action', () => {
+  const row = (time, state, reasons = []) => ({ time, state, state_target: '', soc_percent: 50, import_rate: 20, export_rate: 30, reasons })
+  const events = module.exports.buildTimelineEvents({
+    currency_symbols: ['£', 'p'],
+    reason_templates: {},
+    rows: [
+      row('2026-12-11T17:00:00+01:00', 'Demand'),
+      row('2026-12-11T17:30:00+01:00', 'Exp', [{ code: 'demand_before_export_steady', params: { split_time: '17:50' } }]),
+      row('2026-12-11T18:00:00+01:00', 'Demand')
+    ]
+  }, 30 * 60 * 1000)
+
+  assert.deepEqual(JSON.parse(JSON.stringify(events.map((event) => [event.action, event.start.toISOString(), event.end.toISOString()]))), [
+    ['demand', '2026-12-11T16:00:00.000Z', '2026-12-11T16:50:00.000Z'],
+    ['export', '2026-12-11T16:50:00.000Z', '2026-12-11T17:00:00.000Z'],
+    ['demand', '2026-12-11T17:00:00.000Z', '2026-12-11T17:30:00.000Z']
+  ])
+})
