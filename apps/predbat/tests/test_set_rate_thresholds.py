@@ -1566,6 +1566,71 @@ def test_compare_override_reaches_kept_pre_saving_snapshot(my_predbat):
     return failed
 
 
+def _setup_flat_peak_tariff(my_predbat):
+    """A G12w-style day: 130.78 peak 06-13 and 15-22, 69.07 off-peak, export below the peak import."""
+    my_predbat.minutes_now = 6 * 60
+    my_predbat.forecast_minutes = 24 * 60
+    rate_import = {}
+    for minute in range(0, 48 * 60):
+        hour = (minute // 60) % 24
+        rate_import[minute] = 130.78 if (6 <= hour < 13 or 15 <= hour < 22) else 69.07
+    rate_export = {minute: 80.0 for minute in range(0, 48 * 60)}
+    my_predbat.rate_import = rate_import
+    my_predbat.rate_import_base = rate_import.copy()
+    my_predbat.rate_import_replicated = {}
+    my_predbat.rate_import_saving_minutes = set()
+    my_predbat.rate_import_pre_saving = rate_import.copy()
+    my_predbat.rate_export = rate_export
+    my_predbat.rate_export_base = rate_export.copy()
+    my_predbat.rate_export_replicated = {}
+    my_predbat.rate_export_saving_minutes = set()
+    my_predbat.rate_export_pre_saving = rate_export.copy()
+    my_predbat.rate_min, my_predbat.rate_max, my_predbat.rate_average, _, _ = my_predbat.rate_minmax(rate_import)
+    my_predbat.rate_export_min, my_predbat.rate_export_max, my_predbat.rate_export_average, _, _ = my_predbat.rate_minmax(rate_export)
+    my_predbat.rate_low_threshold = 0
+    my_predbat.rate_high_threshold = 0
+    my_predbat.num_cars = 0
+
+
+def test_soc_band_offers_peak_slots_as_charge_windows(my_predbat):
+    """With the SoC band on, automatic mode offers the plan the peak slots too, so it can hold the battery there.
+
+    Without it the plan only gets "everything but the most expensive" rate, so on a flat peak it has no
+    window to hold in and the band cannot act. The low rate sensors and the threshold keep the tariff's own
+    cheap windows.
+    """
+    print("**** test_soc_band_offers_peak_slots_as_charge_windows ****")
+    failed = False
+    saved_weight = my_predbat.soc_band_weight
+    try:
+        for weight, manual, expect_peak in ((0.0, 0, False), (0.04, 0, True), (0.04, 1.2, False)):
+            _setup_flat_peak_tariff(my_predbat)
+            my_predbat.soc_band_weight = weight
+            my_predbat.rate_low_threshold = manual
+            my_predbat.set_rate_thresholds()
+            my_predbat.find_low_rate_windows()
+            plan_peak = [w for w in my_predbat.low_rates if w["average"] > 100]
+            tariff_peak = [w for w in my_predbat.low_rates_tariff if w["average"] > 100]
+            label = "weight {} rate_low_threshold {}".format(weight, manual)
+            if bool(plan_peak) != expect_peak:
+                print("ERROR: {}: plan peak windows {} expected {}".format(label, plan_peak, expect_peak))
+                failed = True
+            if tariff_peak:
+                print("ERROR: {}: the low rate sensors' windows took in the peak {}".format(label, tariff_peak))
+                failed = True
+            if expect_peak and my_predbat.rate_import_cost_threshold > 100:
+                print("ERROR: {}: threshold moved to the peak {}".format(label, my_predbat.rate_import_cost_threshold))
+                failed = True
+            if not [w for w in my_predbat.low_rates if w["average"] < 70]:
+                print("ERROR: {}: the off-peak windows are missing from the plan".format(label))
+                failed = True
+    finally:
+        my_predbat.soc_band_weight = saved_weight
+    if not failed:
+        print("PASS")
+    return failed
+
+
 _SNAPSHOT_FIELDS = (
     "minutes_now",
     "forecast_minutes",
@@ -1725,6 +1790,7 @@ def run_set_rate_thresholds_tests(my_predbat):
         failed |= test_compare_override_reaches_kept_pre_saving_snapshot(my_predbat)
         failed |= test_compare_rate_min_forward_ignores_live_sessions(my_predbat)
         failed |= test_automatic_export_candidates_include_the_cheapest_rate(my_predbat)
+        failed |= test_soc_band_offers_peak_slots_as_charge_windows(my_predbat)
         return failed
     finally:
         for field, value in snapshot.items():
