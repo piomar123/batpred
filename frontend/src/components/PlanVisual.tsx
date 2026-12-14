@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 
 import {
   FontAwesomeIcon,
@@ -11,6 +11,8 @@ import {
   faBan,
   faBolt,
   faCar,
+  faChevronLeft,
+  faChevronRight,
   faHouse,
   faPause,
   faSnowflake,
@@ -348,6 +350,51 @@ function parseTarget(value: unknown): number | null {
 
 function clamp(value: number, minimum: number, maximum: number) {
   return Math.min(maximum, Math.max(minimum, value))
+}
+
+/*
+ * Width a finger can hit reliably. A ten-minute action is only a few pixels
+ * wide on the timeline, so a touch within half of this of a narrower action
+ * selects it even when the touch lands on its wider neighbour.
+ */
+const TOUCH_TARGET_PX = 40
+
+type EventSpan = { id: string; startX: number; endX: number }
+
+/*
+ * The action a touch at `tapX` (track pixels) selects: the nearest action
+ * narrower than `targetPx` whose centre is within half of `targetPx`, else
+ * the action under the touch. Short actions win over a wide neighbour
+ * because they are otherwise almost impossible to hit.
+ */
+// oxlint-disable-next-line react/only-export-components -- exported for the timeline tap test
+export function pickTappedEvent(spans: EventSpan[], tapX: number, targetPx = TOUCH_TARGET_PX): string | null {
+  let nearestShort: { id: string; distance: number } | null = null
+
+  for (const span of spans) {
+    if (span.endX - span.startX >= targetPx) continue
+
+    const distance = Math.abs((span.startX + span.endX) / 2 - tapX)
+
+    if (distance <= targetPx / 2 && (nearestShort === null || distance < nearestShort.distance)) {
+      nearestShort = { id: span.id, distance }
+    }
+  }
+
+  if (nearestShort) return nearestShort.id
+
+  return spans.find((span) => tapX >= span.startX && tapX < span.endX)?.id ?? null
+}
+
+/*
+ * The action before (step -1) or after (step 1) the one with `id`, or null
+ * at either end of the plan.
+ */
+// oxlint-disable-next-line react/only-export-components -- exported for the timeline tap test
+export function getAdjacentEventId(events: { id: string }[], id: string, step: -1 | 1): string | null {
+  const index = events.findIndex((event) => event.id === id)
+
+  return index < 0 ? null : (events[index + step]?.id ?? null)
 }
 
 // oxlint-disable-next-line react/only-export-components -- exported for the timeline hover test
@@ -993,6 +1040,9 @@ export default function PlanVisual({ plan, socBoundaries }: PlanVisualProps) {
 
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null)
 
+  // Pointer type of the last press on the ribbon, so only touch and pen taps snap to short actions.
+  const lastPointerType = useRef<string>('mouse')
+
   const [socHover, setSocHover] = useState<SocHover | null>(null)
 
   const rows = plan.rows
@@ -1053,6 +1103,34 @@ export default function PlanVisual({ plan, socBoundaries }: PlanVisualProps) {
    * shown by default.
    */
   const activeEvent = hoveredEvent ?? selectedEvent ?? currentEvent ?? events[0] ?? null
+
+  const eventSpans: EventSpan[] = events.map((event) => ({
+    id: event.id,
+    startX: xForTime(event.start.getTime()),
+    endX: Math.max(xForTime(event.start.getTime()) + 2, xForTime(event.end.getTime()))
+  }))
+
+  /*
+   * Select the neighbouring action and scroll the ribbon to it if it is out
+   * of view, so stepping always shows where the selection went.
+   */
+  function stepSelection(step: -1 | 1) {
+    if (!activeEvent) return
+
+    const id = getAdjacentEventId(events, activeEvent.id, step)
+
+    if (id === null) return
+
+    setHoveredEventId(null)
+    setSelectedEventId(id)
+
+    const scroller = scrollRef.current
+    const span = eventSpans.find((item) => item.id === id)
+
+    if (scroller && span && (span.startX < scroller.scrollLeft || span.endX > scroller.scrollLeft + scroller.clientWidth)) {
+      scroller.scrollTo({ left: Math.max(0, (span.startX + span.endX) / 2 - scroller.clientWidth / 2), behavior: 'smooth' })
+    }
+  }
 
   const activeTargetSoc = activeEvent
     ? formatTargetSoc(activeEvent.targetSocStart, activeEvent.targetSocEnd)
@@ -1176,6 +1254,30 @@ export default function PlanVisual({ plan, socBoundaries }: PlanVisualProps) {
                 {activeRateEvent.label}
               </span>
             )}
+
+            {/*
+             * Step through the actions one by one: the reliable way to reach
+             * an action too short to tap on the ribbon.
+             */}
+            <div className="plan-timeline-detail-nav">
+              <button
+                type="button"
+                aria-label="Previous action"
+                disabled={getAdjacentEventId(events, activeEvent.id, -1) === null}
+                onClick={() => stepSelection(-1)}
+              >
+                <FontAwesomeIcon icon={faChevronLeft} aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                aria-label="Next action"
+                disabled={getAdjacentEventId(events, activeEvent.id, 1) === null}
+                onClick={() => stepSelection(1)}
+              >
+                <FontAwesomeIcon icon={faChevronRight} aria-hidden="true" />
+              </button>
+            </div>
           </div>
 
           <div className="plan-timeline-detail-values">
@@ -1299,7 +1401,12 @@ export default function PlanVisual({ plan, socBoundaries }: PlanVisualProps) {
           {/*
            * Action ribbon.
            */}
-          <div className="plan-timeline-track">
+          <div
+            className="plan-timeline-track"
+            onPointerDown={(pointerEvent: ReactPointerEvent<HTMLDivElement>) => {
+              lastPointerType.current = pointerEvent.pointerType
+            }}
+          >
             {events.map((event) => {
               const startX = xForTime(event.start.getTime())
 
@@ -1361,8 +1468,17 @@ export default function PlanVisual({ plan, socBoundaries }: PlanVisualProps) {
                   onBlur={() => {
                     setHoveredEventId(null)
                   }}
-                  onClick={() => {
-                    setSelectedEventId((current) => (current === event.id ? null : event.id))
+                  onClick={(clickEvent) => {
+                    // A finger may land on a wide neighbour of a short action; keyboard
+                    // (detail 0) and mouse clicks select exactly what they hit.
+                    const track = clickEvent.currentTarget.parentElement
+                    const tapped =
+                      lastPointerType.current !== 'mouse' && clickEvent.detail > 0 && track
+                        ? pickTappedEvent(eventSpans, clickEvent.clientX - track.getBoundingClientRect().left)
+                        : null
+                    const id = tapped ?? event.id
+
+                    setSelectedEventId((current) => (current === id ? null : id))
                   }}
                 >
                   <span className="plan-timeline-event-main">
@@ -1609,7 +1725,7 @@ export default function PlanVisual({ plan, socBoundaries }: PlanVisualProps) {
       </div>
 
       <p className="plan-timeline-hint">
-        Hover or focus an action for details. On touch devices, tap an action to keep it selected, or tap the SOC chart to read its value.
+        Hover or focus an action for details. On touch devices, tap an action to keep it selected, or tap the SOC chart to read its value. Use the arrows to step through the actions.
       </p>
     </section>
   )
