@@ -40,7 +40,9 @@ from utils import net_settlement_seed_from, in_car_slot, in_iboost_slot
 # ABI 17: the net settlement fields at the end of PkContext.
 # ABI 17: the export budget fields at the end of PkContext.
 # ABI 17: export_hold_freeze at the end of PkContext.
-KERNEL_ABI_VERSION = 17
+# ABI 17: the SoC band fields after best_soc_keep_weight.
+# ABI 18: the SoC band margin flags (soc_band_margin, one int32 per step) after soc_band_peak_scale.
+KERNEL_ABI_VERSION = 18
 # Parity 22 (car cancel branch): an export over a cancellable car slot cancels it - car load off, buy-back penalty, dispatch rate reverted -
 # merged with main's parity 20. Parity 23 (main): the battery rate grids. Parity 24: both.
 # Parity 25: a Powerwall hold in the 81-96% band charges its grid top-up losses to metric_keep (#6423).
@@ -51,6 +53,8 @@ KERNEL_ABI_VERSION = 17
 # Parity 29: the optional export energy budget (export_budget_mode) caps forced battery export.
 # Parity 30: pv_origin holds the PV part of the stored energy at the export budget cap.
 # Parity 29: with export_hold_freeze, a target export window at/below its target is modelled as Freeze Export.
+# Parity 29: the SoC band in metric_keep.
+# Parity 30: the SoC band margin before the cheapest rate.
 KERNEL_PARITY_REVISION = 30
 
 # Maximum number of cars supported by the kernel (PK_MAX_CARS in prediction_kernel.cpp)
@@ -107,6 +111,13 @@ class PkContext(ctypes.Structure):
         ("best_soc_min", ctypes.c_double),
         ("best_soc_keep", ctypes.c_double),
         ("best_soc_keep_weight", ctypes.c_double),
+        ("soc_band_low", ctypes.c_double),
+        ("soc_band_high", ctypes.c_double),
+        ("soc_band_weight", ctypes.c_double),
+        ("soc_band_cheap_only", ctypes.c_int32),
+        ("soc_band_rate_min", ctypes.c_double),
+        ("soc_band_peak_scale", ctypes.c_double),
+        ("soc_band_margin", ctypes.POINTER(ctypes.c_int32)),
         ("battery_loss", ctypes.c_double),
         ("battery_loss_discharge", ctypes.c_double),
         ("inverter_loss", ctypes.c_double),
@@ -750,6 +761,8 @@ def build_static_context_arrays(pred, n_steps, minutes_now, num_cars):
     rate_export = []
     alert_keep = []
     alert_keep_max = []
+    soc_band_margin = []
+    soc_band_margin_steps = getattr(pred, "soc_band_margin", set())
     io_flag = []
     io_credit = []
     pv = []
@@ -779,6 +792,7 @@ def build_static_context_arrays(pred, n_steps, minutes_now, num_cars):
         alert_keep.append(pred.all_active_keep.get(minute_absolute, 0))
         # Negative means no ceiling at this step - 0 is a real request to empty the battery
         alert_keep_max.append(pred.all_active_keep_max.get(minute_absolute, -1))
+        soc_band_margin.append(1 if minute_absolute in soc_band_margin_steps else 0)
         io_flag.append(1 if pred.io_adjusted.get(minute_absolute, 0) else 0)
         io_credit.append(pred.io_confirmed_credit.get(minute_absolute, 0.0))
         pv.append(pred.pv_forecast_minute_step[minute])
@@ -808,7 +822,7 @@ def build_static_context_arrays(pred, n_steps, minutes_now, num_cars):
                 car_load_flat[car_n * n_steps + k] = car_load[car_n]
                 car_rate_flat[car_n * n_steps + k] = car_rate_slot[car_n]
 
-    return (rate_import, rate_export, alert_keep, alert_keep_max, io_flag, io_credit, pv, pv10, pv90, charge_curve_row, discharge_curve_row, carbon, gas_rate, iboost_plan_load, car_load_flat, car_rate_flat, charge_curves, discharge_curves)
+    return (rate_import, rate_export, alert_keep, alert_keep_max, soc_band_margin, io_flag, io_credit, pv, pv10, pv90, charge_curve_row, discharge_curve_row, carbon, gas_rate, iboost_plan_load, car_load_flat, car_rate_flat, charge_curves, discharge_curves)
 
 
 def create_kernel_context(pred, static_cache=None):
@@ -858,7 +872,9 @@ def create_kernel_context(pred, static_cache=None):
             static = (shape, build_static_context_arrays(pred, n_steps, minutes_now, num_cars))
             if static_cache is not None:
                 static_cache["arrays"] = static
-        rate_import, rate_export, alert_keep, alert_keep_max, io_flag, io_credit, pv, pv10, pv90, charge_curve_row, discharge_curve_row, carbon, gas_rate, iboost_plan_load, car_load_flat, car_rate_flat, charge_curves, discharge_curves = static[1]
+        rate_import, rate_export, alert_keep, alert_keep_max, soc_band_margin, io_flag, io_credit, pv, pv10, pv90, charge_curve_row, discharge_curve_row, carbon, gas_rate, iboost_plan_load, car_load_flat, car_rate_flat, charge_curves, discharge_curves = (
+            static[1]
+        )
 
         ctx = PkContext()
         ctx.rate_import = double_array(rate_import)
@@ -891,6 +907,13 @@ def create_kernel_context(pred, static_cache=None):
         ctx.best_soc_min = pred.best_soc_min
         ctx.best_soc_keep = pred.best_soc_keep
         ctx.best_soc_keep_weight = pred.best_soc_keep_weight
+        ctx.soc_band_low = pred.soc_band_low
+        ctx.soc_band_high = pred.soc_band_high
+        ctx.soc_band_weight = pred.soc_band_weight
+        ctx.soc_band_cheap_only = 1 if pred.soc_band_cheap_only else 0
+        ctx.soc_band_rate_min = pred.soc_band_rate_min
+        ctx.soc_band_peak_scale = pred.soc_band_peak_scale
+        ctx.soc_band_margin = int32_array(soc_band_margin)
         ctx.battery_loss = pred.battery_loss
         ctx.battery_loss_discharge = pred.battery_loss_discharge
         ctx.inverter_loss = pred.inverter_loss
