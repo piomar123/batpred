@@ -42,7 +42,7 @@ from utils import net_settlement_seed_from, in_car_slot, in_iboost_slot
 # ABI 17: export_hold_freeze at the end of PkContext.
 # ABI 17: the SoC band fields after best_soc_keep_weight.
 # ABI 18: the SoC band margin flags (soc_band_margin, one int32 per step) after soc_band_peak_scale.
-KERNEL_ABI_VERSION = 18
+KERNEL_ABI_VERSION = 1018
 # Parity 22 (car cancel branch): an export over a cancellable car slot cancels it - car load off, buy-back penalty, dispatch rate reverted -
 # merged with main's parity 20. Parity 23 (main): the battery rate grids. Parity 24: both.
 # Parity 25: a Powerwall hold in the 81-96% band charges its grid top-up losses to metric_keep (#6423).
@@ -55,7 +55,7 @@ KERNEL_ABI_VERSION = 18
 # Parity 29: with export_hold_freeze, a target export window at/below its target is modelled as Freeze Export.
 # Parity 29: the SoC band in metric_keep.
 # Parity 30: the SoC band margin before the cheapest rate.
-KERNEL_PARITY_REVISION = 30
+KERNEL_PARITY_REVISION = 1030
 
 # Maximum number of cars supported by the kernel (PK_MAX_CARS in prediction_kernel.cpp)
 KERNEL_MAX_CARS = PREDBAT_MAX_CARS
