@@ -39,6 +39,7 @@ from utils import net_settlement_seed_from, in_car_slot, in_iboost_slot
 # ABI 16: site_import_limit follows pv_ac_limit in PkContext (#5490).
 # ABI 17: the net settlement fields at the end of PkContext.
 # ABI 17: the export budget fields at the end of PkContext.
+# ABI 17: export_hold_freeze at the end of PkContext.
 KERNEL_ABI_VERSION = 17
 # Parity 22 (car cancel branch): an export over a cancellable car slot cancels it - car load off, buy-back penalty, dispatch rate reverted -
 # merged with main's parity 20. Parity 23 (main): the battery rate grids. Parity 24: both.
@@ -49,6 +50,7 @@ KERNEL_ABI_VERSION = 17
 # Parity 29: optional net settlement of import/export within wall-clock windows (metric_net_settlement_window_minutes).
 # Parity 29: the optional export energy budget (export_budget_mode) caps forced battery export.
 # Parity 30: pv_origin holds the PV part of the stored energy at the export budget cap.
+# Parity 29: with export_hold_freeze, a target export window at/below its target is modelled as Freeze Export.
 KERNEL_PARITY_REVISION = 30
 
 # Maximum number of cars supported by the kernel (PK_MAX_CARS in prediction_kernel.cpp)
@@ -178,6 +180,7 @@ class PkContext(ctypes.Structure):
         ("export_budget_cap", ctypes.c_double),
         ("export_budget_seed_bucket", ctypes.c_double),
         ("export_budget_seed_pv_share", ctypes.c_double),
+        ("export_hold_freeze", ctypes.c_int32),
     ]
 
 
@@ -969,6 +972,7 @@ def create_kernel_context(pred, static_cache=None):
         ctx.export_budget_cap = budget_cap if budget_cap > 0 else pred.soc_max
         budget_seed = getattr(pred, "export_budget_seed", None) if ctx.export_budget_mode else None
         ctx.export_budget_seed_bucket, ctx.export_budget_seed_pv_share = budget_seed if budget_seed else (0.0, 0.0)
+        ctx.export_hold_freeze = 1 if getattr(pred, "export_hold_freeze", False) else 0
 
         handle = lib.pk_context_create(ctypes.byref(ctx))
         if handle:

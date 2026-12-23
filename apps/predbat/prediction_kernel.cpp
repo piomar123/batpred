@@ -70,6 +70,7 @@
 // ABI 16: site_import_limit follows pv_ac_limit in PkContext (#5490).
 // ABI 17: PkContext gained metric_net_settlement_window and the net_seed_* fields at the end.
 // ABI 17: PkContext gained export_budget_mode, export_budget_cap and the export budget seed at the end.
+// ABI 17: PkContext::export_hold_freeze, appended.
 #define PK_ABI_VERSION 17
 #define PK_CURVE_WIDTH 103 // a rate grid curve row: 101 SoC percents, the rated rate, then the absolute temperature cap
 // Parity 14: the explicit (mode, target, power) fields replace the packed double throughout the hot
@@ -106,6 +107,8 @@
 // export_budget.py; a capped step recomputes the grid balance before the iBoost solar excess.
 // Parity 30: pv_origin holds the PV part of the stored energy at export_budget_cap (export_budget.py), in the
 // seed and after every step, so a battery bigger than the export allowance stores the rest as grid.
+// Parity 29: with export_hold_freeze, a target export window that is not force exporting (at/below its
+// target) is modelled as Freeze Export - no charging - instead of Demand.
 #define PK_PARITY_REVISION 30
 #define PK_MAX_CARS 8
 #define PK_CANCEL_MAX_SLOTS 64 // Must equal car_cancel.py CAR_CANCEL_MAX_SLOTS (it sizes PkContext's cancel arrays), so a change to either needs an ABI bump - the cancelled set is a 64-bit mask
@@ -495,6 +498,7 @@ struct PkContext {
     double export_budget_cap;             // kWh, resolved (soc_max when not configured)
     double export_budget_seed_bucket;     // pv_equivalent bucket at minutes_now
     double export_budget_seed_pv_share;   // pv_origin share of the stored energy that is PV
+    int32_t export_hold_freeze; // a target export window at/below its target holds as Freeze Export
 };
 
 // Per-scenario inputs; field order MUST match the ctypes Structure in prediction_kernel.py.
@@ -1658,7 +1662,8 @@ static int32_t pk_run_one(const ContextStore *store, const PkScenario *s, PkResu
             // charge rate to 0 (or pauses charging) and otherwise leaves the inverter in
             // Demand/ECO mode, never touching the discharge rate. So it shares this flow with the
             // charge rate zeroed rather than being modelled by a parallel branch - see #4676.
-            const bool freeze_export = c->set_export_freeze && export_window_active && !pk_export_is_idle(export_mode_now) && (pk_export_is_freeze(export_mode_now) || c->set_export_freeze_only);
+            const bool freeze_export = c->set_export_freeze && export_window_active && !pk_export_is_idle(export_mode_now) &&
+                                       (pk_export_is_freeze(export_mode_now) || c->set_export_freeze_only || (c->export_hold_freeze && export_mode_now == PK_EXPORT_MODE_TARGET));
 
             pv_ac = pv_now * inverter_loss_ac;
             pv_dc = 0;
