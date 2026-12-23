@@ -4,7 +4,7 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faBolt, faChevronLeft, faChevronRight } from '@fortawesome/free-solid-svg-icons'
 
 import type { Plan, PlanReason } from '../types/plan'
-import { formatSmallMoney, resolveCurrencySymbols } from '../utils/currency'
+import { formatSmallMoney, resolveCurrencySymbols, type ResolvedCurrencySymbols } from '../utils/currency'
 import { getActionLabel as getPlanActionLabel, getActionType as getTimelineAction, getEffectivePlanState, getSocColour, hasCarHoldBeforeExport, type ActionType as TimelineAction } from '../utils/plan'
 import { getActionIcon } from './planActionIcon'
 
@@ -39,6 +39,9 @@ type TimelineEvent = {
   carCharging: number
 
   solarGeneration: number
+
+  // Net cost in the major currency unit; negative is income
+  cost: number
 
   // Grid export over the event and what it earns, in the major currency unit; null when the plan has no export_kwh
   exportedKwh: number | null
@@ -486,6 +489,13 @@ function buildTimelineEvents(
     // the selected action window.
     const solarGeneration = sumOver((row) => row.pv_forecast)
 
+    // A split slot's cost comes almost entirely from its export, so it is not
+    // shared by duration: that would credit most of a short export to demand.
+    const cost = eventPieces.reduce(
+      (total, piece) => total + (piece.hasTarget ? (rows[piece.rowIndex].cost_change ?? 0) : 0),
+      0
+    )
+
     // Each slot's export is paid at that slot's rate; rates are in the minor unit
     const exportedKwh = eventRows.some((row) => row.export_kwh !== undefined)
       ? eventRows.reduce((total, row) => total + (row.export_kwh ?? 0), 0)
@@ -577,6 +587,8 @@ function buildTimelineEvents(
       carCharging,
 
       solarGeneration,
+
+      cost,
 
       exportedKwh,
 
@@ -681,6 +693,16 @@ function getRelevantRate(event: TimelineEvent, currencyMinor: string) {
     default:
       return null
   }
+}
+
+/*
+ * Net cost of an action, signed like the Detailed Plan: + is spent, - is earned.
+ * Rounded first so a tiny negative sum does not show as -0.0.
+ */
+function formatCost(cost: number, symbols: ResolvedCurrencySymbols, code?: string | null) {
+  const rounded = Math.round(cost * 100) / 100 || 0
+
+  return `${rounded > 0 ? '+' : ''}${formatSmallMoney(rounded, symbols, code)}`
 }
 
 function formatDuration(start: Date, end: Date) {
@@ -1196,6 +1218,14 @@ export default function PlanVisual({ plan, socBoundaries }: PlanVisualProps) {
 
               <strong>{formatDuration(activeEvent.start, activeEvent.end)}</strong>
             </div>
+
+            {activeEvent.action !== 'demand' && (
+              <div>
+                <span>Cost</span>
+
+                <strong>{formatCost(activeEvent.cost, currencySymbols, plan.currency_code)}</strong>
+              </div>
+            )}
 
             {activeEvent.solarGeneration > 0 && (
               <div className="plan-timeline-detail-value-solar">
