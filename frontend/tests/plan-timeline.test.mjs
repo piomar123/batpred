@@ -460,3 +460,57 @@ test('previous and next step through actions and stop at the ends', () => {
   assert.equal(module.exports.getAdjacentEventId(events, 'c', 1), null)
   assert.equal(module.exports.getAdjacentEventId(events, 'missing', 1), null)
 })
+
+const costRow = (time, state, cost_change, reasons = []) => ({
+  time,
+  state,
+  state_target: state === 'Demand' ? '' : '10',
+  soc_percent: 50,
+  import_rate: 20,
+  export_rate: 12,
+  pv_forecast: 0,
+  car_charging: 0,
+  carbon_change: 0,
+  cost_change,
+  reasons
+})
+
+const costPlan = (rows) => ({ rows, currency_symbols: ['£', 'p'], reason_templates: {} })
+
+function renderDetail(rows) {
+  const { createElement } = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+
+  // The plan is in the past, so the detail panel shows its first action.
+  return renderToStaticMarkup(createElement(module.exports.default, { plan: costPlan(rows), socBoundaries: { low: 20, medium: 50 } }))
+}
+
+test('timeline events total the cost across their plan slots', () => {
+  const events = module.exports.buildTimelineEvents(costPlan([
+    costRow('2026-10-11T10:30:00+01:00', 'Chrg', 0.35),
+    costRow('2026-10-11T11:00:00+01:00', 'Chrg', 0.4),
+    costRow('2026-10-11T11:30:00+01:00', 'Exp', -1.2)
+  ]), 30 * 60 * 1000)
+
+  assert.deepEqual(Array.from(events, (event) => event.cost.toFixed(2)), ['0.75', '-1.20'])
+})
+
+test('timeline gives the whole cost of a split slot to its export', () => {
+  const events = module.exports.buildTimelineEvents(costPlan([
+    costRow('2026-10-11T17:30:00+01:00', 'Exp', -0.9, [{ code: 'demand_before_export_falling', params: { split_time: '17:50' } }]),
+    costRow('2026-10-11T18:00:00+01:00', 'Exp', -1.1)
+  ]), 30 * 60 * 1000)
+
+  assert.deepEqual(Array.from(events, (event) => event.action), ['demand', 'export'])
+  assert.equal(events[0].cost, 0)
+  assert.equal(events[1].cost.toFixed(2), '-2.00')
+})
+
+test('the detail panel shows a signed cost for every action except demand', () => {
+  const time = '2025-10-11T10:30:00+01:00'
+
+  assert.match(renderDetail([costRow(time, 'Chrg', 0.75)]), /<span>Cost<\/span><strong>\+75\.0p<\/strong>/)
+  assert.match(renderDetail([costRow(time, 'Exp', -1.2)]), /<span>Cost<\/span><strong>-£1\.20<\/strong>/)
+  assert.match(renderDetail([costRow(time, 'FrzChrg', -0.001)]), /<span>Cost<\/span><strong>0\.0p<\/strong>/)
+  assert.doesNotMatch(renderDetail([costRow(time, 'Demand', 0.75)]), /<span>Cost<\/span>/)
+})

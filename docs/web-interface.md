@@ -608,6 +608,8 @@ When Predbat knows your currency's ISO code, costs and savings follow your brows
 
 The modern Plan page shows a timeline of Predbat's planned actions (charge, export, demand and so on) above the plan table. Select an action to see its details: the target and predicted SoC, the import and export rates, its duration, and the solar generation forecast for that period.
 
+Every action except Demand also shows its **Cost**: the plan's cost for the action's slots added up, with `+` for money spent and `-` for money earned. It covers everything in that period, including house load, so for an export it differs from the income below. For an export that starts partway through a slot, the whole slot's cost is counted.
+
 For an export, freeze export or held export action, the details also show what the export is worth:
 
 - **Exported** - the energy Predbat expects to send to the grid during the action, in kWh
