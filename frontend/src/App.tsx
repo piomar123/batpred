@@ -83,7 +83,7 @@ function App() {
     return () => window.removeEventListener('popstate', update)
   }, [])
   const pathname = window.location.pathname
-  const [defaultPage, setDefaultPage] = useState(() => readPageSetting(defaultPageStorageKey(pathname), startPages, 'dash'))
+  const [defaultPage, setDefaultPage] = useState(() => readPageSetting(defaultPageStorageKey(pathname), startPages, LAST_PAGE))
   const [initialDefaultPage] = useState(() => resolveStartPage(defaultPage, readPageSetting(lastPageStorageKey(pathname), defaultPages, 'dash'), defaultPages))
   const currentPage = resolvePage(window.location.pathname, window.location.search, initialDefaultPage)
   useEffect(() => {
