@@ -40,7 +40,8 @@ from utils import net_settlement_seed_from, in_car_slot, in_iboost_slot
 # ABI 17: calculate_export_on_pv is removed from PkContext (GH#6841).
 # ABI 18: export_charge_slot_minutes follows has_iboost_plan in PkContext (#6553).
 # ABI 19: the net settlement fields at the end of PkContext.
-KERNEL_ABI_VERSION = 19
+# ABI 20: the export budget fields at the end of PkContext.
+KERNEL_ABI_VERSION = 20
 # Parity 22 (car cancel branch): an export over a cancellable car slot cancels it - car load off, buy-back penalty, dispatch rate reverted -
 # merged with main's parity 20. Parity 23 (main): the battery rate grids. Parity 24: both.
 # Parity 25: a Powerwall hold in the 81-96% band charges its grid top-up losses to metric_keep (#6423).
@@ -50,7 +51,9 @@ KERNEL_ABI_VERSION = 19
 # Parity 29: the calculate_export_on_pv penalty on a forced export while PV is generating is removed (GH#6841).
 # Parity 30: with export-on-charge off, active exports clip charge windows out to whole plan slots (#6553).
 # Parity 31: optional net settlement of import/export within wall-clock windows (metric_net_settlement_window_minutes).
-KERNEL_PARITY_REVISION = 31
+# Parity 31: the optional export energy budget (export_budget_mode) caps forced battery export.
+# Parity 32: pv_origin holds the PV part of the stored energy at the export budget cap.
+KERNEL_PARITY_REVISION = 32
 
 # Maximum number of cars supported by the kernel (PK_MAX_CARS in prediction_kernel.cpp)
 KERNEL_MAX_CARS = PREDBAT_MAX_CARS
@@ -175,6 +178,10 @@ class PkContext(ctypes.Structure):
         ("net_seed_export_kwh", ctypes.c_double),
         ("net_seed_export_credit", ctypes.c_double),
         ("net_seed_applied", ctypes.c_double),
+        ("export_budget_mode", ctypes.c_int32),
+        ("export_budget_cap", ctypes.c_double),
+        ("export_budget_seed_bucket", ctypes.c_double),
+        ("export_budget_seed_pv_share", ctypes.c_double),
     ]
 
 
@@ -961,6 +968,10 @@ def create_kernel_context(pred, static_cache=None):
             ctx.net_seed_applied = net_seed.applied
         else:
             ctx.net_seed_window = -1
+        ctx.export_budget_mode = pred.export_budget_mode
+        ctx.export_budget_cap = pred.export_budget_cap_kwh if pred.export_budget_cap_kwh > 0 else pred.soc_max
+        budget_seed = pred.export_budget_seed if ctx.export_budget_mode else None
+        ctx.export_budget_seed_bucket, ctx.export_budget_seed_pv_share = budget_seed if budget_seed else (0.0, 0.0)
 
         handle = lib.pk_context_create(ctypes.byref(ctx))
         if handle:
