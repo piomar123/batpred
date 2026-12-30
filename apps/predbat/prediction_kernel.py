@@ -41,7 +41,8 @@ from utils import net_settlement_seed_from, in_car_slot, in_iboost_slot
 # ABI 18: export_charge_slot_minutes follows has_iboost_plan in PkContext (#6553).
 # ABI 19: the net settlement fields at the end of PkContext.
 # ABI 20: the export budget fields at the end of PkContext.
-KERNEL_ABI_VERSION = 20
+# ABI 21: export_hold_freeze at the end of PkContext.
+KERNEL_ABI_VERSION = 21
 # Parity 22 (car cancel branch): an export over a cancellable car slot cancels it - car load off, buy-back penalty, dispatch rate reverted -
 # merged with main's parity 20. Parity 23 (main): the battery rate grids. Parity 24: both.
 # Parity 25: a Powerwall hold in the 81-96% band charges its grid top-up losses to metric_keep (#6423).
@@ -53,7 +54,8 @@ KERNEL_ABI_VERSION = 20
 # Parity 31: optional net settlement of import/export within wall-clock windows (metric_net_settlement_window_minutes).
 # Parity 31: the optional export energy budget (export_budget_mode) caps forced battery export.
 # Parity 32: pv_origin holds the PV part of the stored energy at the export budget cap.
-KERNEL_PARITY_REVISION = 32
+# Parity 33: with export_hold_freeze, a target export window at/below its target is modelled as Freeze Export.
+KERNEL_PARITY_REVISION = 33
 
 # Maximum number of cars supported by the kernel (PK_MAX_CARS in prediction_kernel.cpp)
 KERNEL_MAX_CARS = PREDBAT_MAX_CARS
@@ -182,6 +184,7 @@ class PkContext(ctypes.Structure):
         ("export_budget_cap", ctypes.c_double),
         ("export_budget_seed_bucket", ctypes.c_double),
         ("export_budget_seed_pv_share", ctypes.c_double),
+        ("export_hold_freeze", ctypes.c_int32),
     ]
 
 
@@ -972,6 +975,7 @@ def create_kernel_context(pred, static_cache=None):
         ctx.export_budget_cap = pred.export_budget_cap_kwh if pred.export_budget_cap_kwh > 0 else pred.soc_max
         budget_seed = pred.export_budget_seed if ctx.export_budget_mode else None
         ctx.export_budget_seed_bucket, ctx.export_budget_seed_pv_share = budget_seed if budget_seed else (0.0, 0.0)
+        ctx.export_hold_freeze = 1 if getattr(pred, "export_hold_freeze", False) else 0
 
         handle = lib.pk_context_create(ctypes.byref(ctx))
         if handle:
