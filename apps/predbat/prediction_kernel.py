@@ -30,7 +30,7 @@ import weakref
 
 from car_cancel import CAR_CANCEL_MAX_SLOTS
 from const import PREDICT_STEP, PREDBAT_MAX_CARS, EXPORT_MODE_TARGET, FULL_EXPORT_POWER
-from utils import in_car_slot, in_iboost_slot
+from utils import net_settlement_seed_from, in_car_slot, in_iboost_slot
 
 # Expected ABI/parity revisions of the shared library (see prediction_kernel.cpp)
 # ABI 11: scalar results come back already rounded to 4dp. ABI 13 (car cancel branch) adds the car slot cancel table and cancel_floor_kw to
@@ -39,7 +39,8 @@ from utils import in_car_slot, in_iboost_slot
 # ABI 16: site_import_limit follows pv_ac_limit in PkContext (#5490).
 # ABI 17: calculate_export_on_pv is removed from PkContext (GH#6841).
 # ABI 18: export_charge_slot_minutes follows has_iboost_plan in PkContext (#6553).
-KERNEL_ABI_VERSION = 18
+# ABI 19: the net settlement fields at the end of PkContext.
+KERNEL_ABI_VERSION = 19
 # Parity 22 (car cancel branch): an export over a cancellable car slot cancels it - car load off, buy-back penalty, dispatch rate reverted -
 # merged with main's parity 20. Parity 23 (main): the battery rate grids. Parity 24: both.
 # Parity 25: a Powerwall hold in the 81-96% band charges its grid top-up losses to metric_keep (#6423).
@@ -48,7 +49,8 @@ KERNEL_ABI_VERSION = 18
 # Parity 28: the site import limit caps the charge window's charge rate instead of clamping every battery charge (#5490).
 # Parity 29: the calculate_export_on_pv penalty on a forced export while PV is generating is removed (GH#6841).
 # Parity 30: with export-on-charge off, active exports clip charge windows out to whole plan slots (#6553).
-KERNEL_PARITY_REVISION = 30
+# Parity 31: optional net settlement of import/export within wall-clock windows (metric_net_settlement_window_minutes).
+KERNEL_PARITY_REVISION = 31
 
 # Maximum number of cars supported by the kernel (PK_MAX_CARS in prediction_kernel.cpp)
 KERNEL_MAX_CARS = PREDBAT_MAX_CARS
@@ -166,6 +168,13 @@ class PkContext(ctypes.Structure):
         ("has_rate_gas", ctypes.c_int32),
         ("has_iboost_plan", ctypes.c_int32),
         ("export_charge_slot_minutes", ctypes.c_int32),
+        ("metric_net_settlement_window", ctypes.c_int32),
+        ("net_seed_window", ctypes.c_int32),
+        ("net_seed_import_kwh", ctypes.c_double),
+        ("net_seed_import_cost", ctypes.c_double),
+        ("net_seed_export_kwh", ctypes.c_double),
+        ("net_seed_export_credit", ctypes.c_double),
+        ("net_seed_applied", ctypes.c_double),
     ]
 
 
@@ -940,6 +949,18 @@ def create_kernel_context(pred, static_cache=None):
         ctx.has_rate_gas = 1 if pred.rate_gas else 0
         ctx.has_iboost_plan = 1 if pred.iboost_plan else 0
         ctx.export_charge_slot_minutes = pred.export_charge_slot_minutes
+        ctx.metric_net_settlement_window = int(pred.metric_net_settlement_window_minutes or 0)
+        # Current window's already-metered totals (today_cost); the kernel applies the same window check as Python
+        net_seed = net_settlement_seed_from(pred.net_settlement_seed)
+        if net_seed:
+            ctx.net_seed_window = net_seed.window
+            ctx.net_seed_import_kwh = net_seed.import_kwh
+            ctx.net_seed_import_cost = net_seed.import_cost
+            ctx.net_seed_export_kwh = net_seed.export_kwh
+            ctx.net_seed_export_credit = net_seed.export_credit
+            ctx.net_seed_applied = net_seed.applied
+        else:
+            ctx.net_seed_window = -1
 
         handle = lib.pk_context_create(ctypes.byref(ctx))
         if handle:
