@@ -17,6 +17,7 @@ import re
 import shutil
 import socket
 import tempfile
+from unittest.mock import patch
 from components import Components
 from web_helper import get_plan_css, get_plan_renderer_js
 
@@ -371,7 +372,11 @@ def run_test_web_if(my_predbat):
             failed = 1
 
         my_predbat.set_state_wrapper("update.predbat_version", "on", attributes={"in_progress": True, "latest_version": "v99.0.0"})
-        update_status = http_get(base_url + "/api/status").json()
+        if http_get(base_url + "/api/status").json().get("update_available") is not False:
+            print("ERROR: /api/status offered an update although the fork's self-update is disabled")
+            failed = 1
+        with patch("web.SELF_UPDATE_ALLOWED", True):
+            update_status = http_get(base_url + "/api/status").json()
         if update_status.get("updating") is not True:
             print("ERROR: /api/status did not report an in-progress Predbat update")
             failed = 1

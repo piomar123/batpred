@@ -40,6 +40,7 @@ from const import (
     MANUAL_TIME_MAX_MINUTES,
     REPEAT_FULL_LOG_SECONDS,
 )
+from download import SELF_UPDATE_ALLOWED
 from config import APPS_SCHEMA, CONFIG_API_OVERRIDE, CURRENCY_UNITS, PREDBAT_RELEASE_URL
 from control_ledger import ControlLedger
 from control_monitor import ControlMonitor
@@ -1217,7 +1218,7 @@ class UserInterface:
                                 "release_url": self.predbat_release_url(item),
                                 "release_summary": summary,
                                 "skipped_version": skipped_version,
-                                "supported_features": 1,
+                                "supported_features": 1 if SELF_UPDATE_ALLOWED else 0,
                             },
                         )
 
