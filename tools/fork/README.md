@@ -11,16 +11,17 @@ This fork carries changes that aren't in upstream Predbat yet. They're kept as o
 | Net settlement of import/export within wall-clock windows, for tariffs that net them per hour or quarter-hour before billing (e.g. Polish net-billing) | [#5429](https://github.com/springfall2008/batpred/pull/5429) | `metric_net_settlement_window_minutes` |
 | Export energy budget: only export battery energy that came from PV | [#5538](https://github.com/springfall2008/batpred/pull/5538) | `export_budget_mode` |
 | Charge/discharge power deadband 2% instead of 5%, so low-power targets on a ~3.5 kW battery are written | fork-only | - |
+| Self-update is off (`SELF_UPDATE_ALLOWED` in `download.py`): no Install button, the version selector and `auto_update` are refused, and a damaged install is reported instead of repaired from upstream. New upstream releases still show in HA | fork-only | - |
 | Predheat two-zone mode: a second zone with its own thermostat, heat loss and emitters, for heat pumps serving two zones | fork-only | `predheat: two_zone` |
 | A target export window that has reached its target holds as Freeze Export instead of Demand, so PV can't charge the battery over the target and set off a full-power export back down to it | not offered yet | `export_hold_freeze` |
-| Modern UI: default page setting (upstream #6615, someone else's open PR) with a "Last opened page" option; a partial-slot export starts at its split time on the Plan Timeline; short timeline actions are reachable on touch screens, with previous/next buttons; every timeline action except Demand shows its cost | [#6615](https://github.com/springfall2008/batpred/pull/6615) / not offered yet | - |
+| Modern UI: a partial-slot export starts at its split time on the Plan Timeline; short timeline actions are reachable on touch screens, with previous/next buttons; every timeline action except Demand shows its cost | not offered yet | - |
 | History view and savings baseline: yesterday's minutes the rate source didn't supply (e.g. a `raw_today`/`raw_tomorrow` sensor) are priced from the recorded `predbat.rates` / `predbat.rates_export`, not from a copy of today's rates | not offered yet | - |
 
 The kernel binaries (`apps/predbat/prediction_kernel_lib_*.so`, all six platforms) are rebuilt for this combination with local ABI/parity numbers, so an upstream binary is never loaded against it.
 
 ## Installing a release
 
-Releases are the `v<upstream>-piomar.<n>` tags (see [Releases](https://github.com/piomar123/batpred/releases)); use a tag, not the moving `patched` branch. Copy the top-level files of `apps/predbat/` from the tag over the ones in the directory your Predbat runs from (where `predbat.py` is), keeping your `apps.yaml`, and restart Predbat. Turn `auto_update` off (and don't pick a version in Predbat's update selector), or Predbat replaces it with upstream's next release. The log should show `Prediction kernel loaded from ...`; a stale binary only logs a `Warn:` and falls back to Python.
+Releases are the `v<upstream>-piomar.<n>` tags (see [Releases](https://github.com/piomar123/batpred/releases)); use a tag, not the moving `patched` branch. Copy the top-level files of `apps/predbat/` from the tag over the ones in the directory your Predbat runs from (where `predbat.py` is), keeping your `apps.yaml`, and restart Predbat. Predbat can't replace a fork release with upstream's by itself (releases up to `v10.0.6-piomar.1` could: there, keep `auto_update` off and don't press Update). The log should show `Prediction kernel loaded from ...`; a stale binary only logs a `Warn:` and falls back to Python.
 
 ## Branches
 
