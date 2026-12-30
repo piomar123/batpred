@@ -701,6 +701,8 @@ The modern Plan page shows a timeline of Predbat's planned actions (charge, expo
 
 If an override can't be saved after you have closed its menu or box, the reason appears at the bottom of the page with the slot's time. Click anywhere to dismiss it.
 
+Every action except Demand also shows its **Cost**: the plan's cost for the action's slots added up, with `+` for money spent and `-` for money earned. It covers everything in that period, including house load, so for an export it differs from the income below. For an export that starts partway through a slot, the whole slot's cost is counted.
+
 For an export, freeze export or held export action, the details also show what the export is worth:
 
 - **Exported** - the energy Predbat expects to send to the grid during the action, in kWh
