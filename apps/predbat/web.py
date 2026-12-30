@@ -119,6 +119,7 @@ PLOTLY_GL3D_URL = "https://cdn.jsdelivr.net/npm/plotly.js-gl3d-dist-min@2.35.2/p
 PREDHEAT_CHARTS = ("PredHeat", "PredHeatCost", "PredHeatCalibration")  # Charts menu pages drawn from PredHeat's own entities, listed only while PredHeat is on
 from predbat import THIS_VERSION, THIS_VERSION_DISPLAY
 from component_base import ComponentBase
+from download import SELF_UPDATE_ALLOWED
 from config import APPS_SCHEMA, CONFIG_ITEMS
 from battery_curve import charge_day
 from battery_rate_grid import rate_grid_curve, rate_grid_table
@@ -3381,7 +3382,7 @@ chart.render();
 
             update_entity = "update.predbat_version"
             updating = self.get_state_wrapper(update_entity, attribute="in_progress", default=False) is True
-            update_available = self.get_state_wrapper(update_entity, default="off") == "on"
+            update_available = SELF_UPDATE_ALLOWED and self.get_state_wrapper(update_entity, default="off") == "on"
             latest_version = self.get_state_wrapper(update_entity, attribute="latest_version", default=None)
             if latest_version in (None, "", "unknown", "unavailable", "check HACS"):
                 latest_version = None

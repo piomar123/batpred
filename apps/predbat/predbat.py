@@ -54,7 +54,7 @@ if not _OPENBLAS_TIMEOUT_PRESET and "numpy" in sys.modules:
 import hass as hass
 import pytz
 import asyncio
-from download import predbat_update_move, predbat_update_download, check_install, read_deploy_git_version, is_valid_predbat_branch, parse_predbat_branch_option, DEFAULT_PREDBAT_REPOSITORY
+from download import predbat_update_move, predbat_update_download, check_install, read_deploy_git_version, is_valid_predbat_branch, parse_predbat_branch_option, reinstall_predbat_files, DEFAULT_PREDBAT_REPOSITORY, SELF_UPDATE_ALLOWED
 from const import MINUTE_WATT
 
 # Only do the self-install/self-update logic if we are NOT compiled.
@@ -69,9 +69,7 @@ if not IS_COMPILED:
     passed, modified = check_install(THIS_VERSION, repository=DEFAULT_PREDBAT_REPOSITORY)
     if not passed:
         print("Warn: Predbat files are not installed correctly, trying to download them")
-        files = predbat_update_download(THIS_VERSION, repository=DEFAULT_PREDBAT_REPOSITORY)
-        if files:
-            predbat_update_move(THIS_VERSION, files)
+        reinstall_predbat_files(THIS_VERSION, repository=DEFAULT_PREDBAT_REPOSITORY)
         sys.exit(1)
     elif modified:
         print("Warn: Predbat files are installed but have modifications")
@@ -2113,6 +2111,10 @@ class PredBat(hass.Hass, Octopus, Energidataservice, Stromligning, Fetch, Plan, 
         Returns:
             bool: True if the download and update were successful, False otherwise.
         """
+        if not SELF_UPDATE_ALLOWED:
+            self.log("Warn: Predbat update to {} not performed, self-update is disabled in this fork".format(version))
+            return False
+
         if version == THIS_VERSION:
             self.log("Warn: Predbat update requested for the same version as we are running ({}), no update required".format(version))
             return

@@ -28,6 +28,11 @@ import hashlib
 import tempfile
 
 DEFAULT_PREDBAT_REPOSITORY = "springfall2008/batpred"
+
+# Fork: Predbat's updater installs upstream releases, which would silently replace this fork and drop its changes.
+# So every route is off: the Install buttons, the version selector, auto update and the startup repair.
+# Install a fork release as described in tools/fork/README.md instead.
+SELF_UPDATE_ALLOWED = False
 # The update drop-down can offer branches to install, as "branch: <name>", from the predbat_branch apps.yaml setting.
 # The name is used as the version being installed and as the git ref in the download URLs. Branch names commonly contain
 # a "/" (fix/xxx, feat/xxx) which is fine in the URLs, but the version is also the suffix of the staged file names, where
@@ -744,6 +749,24 @@ def check_install(version, repository=None):
     except Exception as e:
         print("Error: Failed to load manifest: {}".format(e))
         return False, False
+
+
+def reinstall_predbat_files(version, repository=None):
+    """
+    Download and install *version* again, after check_install() found missing or empty files.
+
+    Args:
+        version (str): The version string (e.g. v8.30.8).
+        repository (str, optional): GitHub repository in "owner/repo" format, passed to ``predbat_update_download()``.
+
+    Returns:
+        bool: True if the files were replaced, False if that failed or self-update is disabled.
+    """
+    if not SELF_UPDATE_ALLOWED:
+        print("Error: Predbat files are missing or damaged, but self-update is disabled in this fork - copy the fork release's files here again")
+        return False
+    files = predbat_update_download(version, repository=repository)
+    return bool(files) and predbat_update_move(version, files)
 
 
 def predbat_update_download(version, repository=None):

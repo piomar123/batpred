@@ -35,6 +35,7 @@ from download import (
     extract_predbat_files_from_archive,
     match_archive_member,
     predbat_update_move,
+    reinstall_predbat_files,
     resolve_predbat_repository,
     is_valid_predbat_branch,
     staged_suffix,
@@ -128,6 +129,7 @@ def test_download(my_predbat):
         ("update_event_install", _test_update_event_install_entity_forms, "update.install installs the latest version for a string or list entity_id"),
         ("update_entity_skip", _test_update_entity_skip, "update.predbat_version follows auto_update and supports skip / clear_skipped (GH#5489)"),
         ("update_entity_release_url", _test_update_entity_release_url, "update.predbat_version release_url links to the offered release's notes (GH#6450)"),
+        ("self_update_blocked", _test_self_update_blocked, "Fork: no route may replace the fork's files with an upstream release"),
     ]
 
     print("\n" + "=" * 70)
@@ -1765,7 +1767,7 @@ def _test_predbat_download_main_uses_configured_repository(my_predbat):
             return None
 
     dummy = DummyPredBat()
-    with patch("predbat.predbat_update_download", return_value=None) as mock_download:
+    with patch("predbat.SELF_UPDATE_ALLOWED", True), patch("predbat.predbat_update_download", return_value=None) as mock_download:
         predbat_module.PredBat.download_predbat_version(dummy, "main")
         assert mock_download.called
         assert mock_download.call_args.kwargs.get("repository") == "example/forked-batpred"
@@ -1796,7 +1798,7 @@ def _test_predbat_download_tag_uses_default_repository(my_predbat):
             return None
 
     dummy = DummyPredBat()
-    with patch("predbat.predbat_update_download", return_value=None) as mock_download:
+    with patch("predbat.SELF_UPDATE_ALLOWED", True), patch("predbat.predbat_update_download", return_value=None) as mock_download:
         predbat_module.PredBat.download_predbat_version(dummy, "v8.30.8")
         assert mock_download.called
         assert mock_download.call_args.kwargs.get("repository") == DEFAULT_PREDBAT_REPOSITORY
@@ -1853,7 +1855,7 @@ def _run_branch_download(repository):
     """Select 'branch: my-feature' and return the download and move arguments."""
     predbat_module = _import_predbat_module_for_tests()
     dummy = _make_branch_dummy(repository)
-    with patch("predbat.predbat_update_download", return_value=["predbat.py"]) as mock_download:
+    with patch("predbat.SELF_UPDATE_ALLOWED", True), patch("predbat.predbat_update_download", return_value=["predbat.py"]) as mock_download:
         with patch("predbat.predbat_update_move", return_value=True) as mock_move:
             predbat_module.PredBat.download_predbat_version(dummy, "branch: my-feature")
     return mock_download, mock_move
@@ -1874,7 +1876,7 @@ def _test_predbat_download_branch_with_slash(my_predbat):
     """Test a branch such as fix/my-feature is downloaded using its real name as the git ref."""
     predbat_module = _import_predbat_module_for_tests()
     dummy = _make_branch_dummy("example/forked-batpred")
-    with patch("predbat.predbat_update_download", return_value=["predbat.py"]) as mock_download:
+    with patch("predbat.SELF_UPDATE_ALLOWED", True), patch("predbat.predbat_update_download", return_value=["predbat.py"]) as mock_download:
         with patch("predbat.predbat_update_move", return_value=True) as mock_move:
             predbat_module.PredBat.download_predbat_version(dummy, "branch: fix/my-feature")
     assert mock_download.call_args.args[0] == "fix/my-feature"
@@ -1895,7 +1897,7 @@ def _test_predbat_download_branch_invalid_rejected(my_predbat):
     predbat_module = _import_predbat_module_for_tests()
     dummy = _make_branch_dummy("example/forked-batpred")
     for bad in ["branch: a//b", "branch: has space", "branch:", "branch: /x"]:
-        with patch("predbat.predbat_update_download", return_value=["predbat.py"]) as mock_download:
+        with patch("predbat.SELF_UPDATE_ALLOWED", True), patch("predbat.predbat_update_download", return_value=["predbat.py"]) as mock_download:
             result = predbat_module.PredBat.download_predbat_version(dummy, bad)
         assert result is False, bad
         assert not mock_download.called, bad
@@ -1904,7 +1906,7 @@ def _test_predbat_download_branch_invalid_rejected(my_predbat):
 
 def _test_predbat_startup_self_check_uses_default_repository(my_predbat):
     """Test startup self-check/update pins repository to DEFAULT_PREDBAT_REPOSITORY at runtime."""
-    with patch("download.check_install", return_value=(False, False)) as mock_check_install:
+    with patch("download.SELF_UPDATE_ALLOWED", True), patch("download.check_install", return_value=(False, False)) as mock_check_install:
         with patch("download.predbat_update_download", return_value=["predbat.py"]) as mock_update_download:
             with patch("download.predbat_update_move", return_value=True):
                 with patch("builtins.print"):
@@ -2132,6 +2134,47 @@ def _test_update_entity_release_url(my_predbat):
                 latest = releases.get("latest")
                 if latest and latest != "Unknown":
                     assert attributes.get("latest_version") == latest, "latest_version {} should match the release linked".format(attributes.get("latest_version"))
+    finally:
+        my_predbat.releases = saved
+    return 0
+
+
+def _test_self_update_blocked(my_predbat):
+    """Fork: no route may replace the fork's files with an upstream release (it lacks the fork's changes)."""
+    import download
+
+    predbat_module = _import_predbat_module_for_tests()
+    assert download.SELF_UPDATE_ALLOWED is False, "the fork must ship with self-update off"
+    logs = []
+
+    # Install button / HA update entity, version selector and auto update all end in download_predbat_version()
+    with patch("predbat.SELF_UPDATE_ALLOWED", False), patch("predbat.predbat_update_download") as mock_download, patch("predbat.predbat_update_move") as mock_move:
+        with patch.object(my_predbat, "log", side_effect=logs.append):
+            for version in ["v99.0.0", "v99.0.0 Some name", "main", "branch: my-feature"]:
+                assert predbat_module.PredBat.download_predbat_version(my_predbat, version) is False, version
+        assert not mock_download.called and not mock_move.called
+    assert len([line for line in logs if "self-update is disabled" in line]) == 4, logs
+
+    # A damaged install at startup is reported, not replaced with the upstream release
+    with patch("download.SELF_UPDATE_ALLOWED", False), patch("download.predbat_update_download") as mock_download, patch("download.predbat_update_move") as mock_move, patch("builtins.print") as mock_print:
+        assert reinstall_predbat_files("v8.30.8") is False
+        assert not mock_download.called and not mock_move.called
+        assert "self-update is disabled" in mock_print.call_args.args[0]
+    with patch("download.SELF_UPDATE_ALLOWED", True), patch("download.predbat_update_download", return_value=["a.py"]) as mock_download, patch("download.predbat_update_move", return_value=True) as mock_move:
+        assert reinstall_predbat_files("v8.30.8", repository="x/y") is True
+        mock_download.assert_called_once_with("v8.30.8", repository="x/y")
+        mock_move.assert_called_once_with("v8.30.8", ["a.py"])
+
+    # HA still learns about a new upstream release, but gets no Install button
+    published = []
+    saved = my_predbat.releases
+    try:
+        my_predbat.releases = {"latest": "v99.0.0", "latest_body": "Notes"}
+        for allowed, features in [(False, 0), (True, 1)]:
+            with patch("userinterface.SELF_UPDATE_ALLOWED", allowed), patch.object(my_predbat, "set_state_wrapper", side_effect=lambda entity_id, state, attributes=None, **_kwargs: published.append((entity_id, state, attributes))):
+                my_predbat.expose_config("version", True, force=True)
+            state, attributes = [entry[1:] for entry in published if entry[0] == "update.predbat_version"][-1]
+            assert (state, attributes["latest_version"], attributes["supported_features"]) == ("on", "v99.0.0", features)
     finally:
         my_predbat.releases = saved
     return 0
